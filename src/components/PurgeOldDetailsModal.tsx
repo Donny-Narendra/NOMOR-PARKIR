@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Loader2, Trash2, X } from 'lucide-react';
 import { api, ApiClientError } from '../lib/api';
 import type { PurgeableMonthItem, PurgeResponse } from '../types/domain';
+import { exportMonthBackupXlsx } from '../utils/exportMonthBackupXlsx';
+
+type PurgeStage = 'idle' | 'downloading' | 'purging';
 
 interface PurgeOldDetailsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onPurgeSuccess: (result: PurgeResponse) => Promise<void> | void;
+  onPurgeSuccess: (result: PurgeResponse, backupFilename: string) => Promise<void> | void;
 }
 
 function formatMonthLong(ym: string): string {
@@ -30,6 +33,7 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
   const [isConfirmed, setIsConfirmed] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [purgeStage, setPurgeStage] = useState<PurgeStage>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,6 +47,7 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
     setIsConfirmed(false);
     setErrorMessage(null);
     setIsSubmitting(false);
+    setPurgeStage('idle');
     setIsLoading(true);
 
     void (async () => {
@@ -86,9 +91,38 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
 
     setIsSubmitting(true);
     setErrorMessage(null);
+    setPurgeStage('downloading');
+
+    let backupFilename: string;
+    try {
+      const exportData = await api.reports.exportMonth(selectedMonth);
+      if (
+        !exportData ||
+        exportData.billing_month !== selectedMonth ||
+        !Array.isArray(exportData.rows) ||
+        !Array.isArray(exportData.summaries)
+      ) {
+        throw new Error('Data backup bulan tidak valid.');
+      }
+
+      backupFilename = exportMonthBackupXlsx(exportData);
+
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 500);
+      });
+    } catch {
+      setErrorMessage(
+        'Gagal mengunduh backup Excel (.xlsx). Penghapusan dibatalkan agar data tetap aman.'
+      );
+      setPurgeStage('idle');
+      setIsSubmitting(false);
+      return;
+    }
+
+    setPurgeStage('purging');
     try {
       const result = await api.reports.purge({ billing_month: selectedMonth });
-      await onPurgeSuccess(result);
+      await onPurgeSuccess(result, backupFilename);
       onClose();
     } catch (err) {
       setErrorMessage(
@@ -97,9 +131,17 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
           : 'Gagal membersihkan rincian transaksi bulan terpilih.'
       );
     } finally {
+      setPurgeStage('idle');
       setIsSubmitting(false);
     }
   };
+
+  const progressText =
+    purgeStage === 'downloading'
+      ? '1/2 Menyiapkan & mengunduh backup Excel (.xlsx)...'
+      : purgeStage === 'purging'
+        ? '2/2 Menghapus rincian di D1...'
+        : null;
 
   return (
     <div
@@ -117,9 +159,9 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
             </div>
             <h3
               id="purge-modal-title"
-              className="font-headline text-base sm:text-lg font-bold text-[#0F172A] truncate"
+              className="font-headline text-base sm:text-lg font-bold text-[#0F172A] leading-snug"
             >
-              Bersihkan Rincian Bulan Lama
+              Bersihkan Rincian Bulan Lama (Hard Delete)
             </h3>
           </div>
           <button
@@ -142,6 +184,17 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
             >
               <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626] mt-0.5" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {progressText && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3.5 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] text-sm font-semibold text-[#1E40AF] flex items-center gap-2.5"
+            >
+              <Loader2 className="w-4 h-4 shrink-0 text-[#2563EB] animate-spin" />
+              <span>{progressText}</span>
             </div>
           )}
 
@@ -232,10 +285,11 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
               <div className="p-3.5 rounded-lg border border-[#DC2626]/40 bg-[#FEF2F2] text-xs sm:text-sm text-[#991B1B] leading-relaxed flex items-start gap-2.5">
                 <AlertTriangle className="w-5 h-5 shrink-0 text-[#DC2626] mt-0.5" />
                 <p>
-                  Tindakan ini menghapus data rincian transaksi bulan terpilih secara permanen untuk
-                  menghemat ruang Cloudflare D1. Angka laporan bulanan, tahunan, dan kumulatif{' '}
-                  <strong className="font-bold text-[#7F1D1D]">TIDAK akan berubah</strong> karena
-                  sudah tersimpan di Rangkuman Bulanan.
+                  Penghapusan bersifat{' '}
+                  <strong className="font-bold text-[#7F1D1D]">PERMANEN (Hard Delete)</strong>. Data
+                  rincian yang dihapus tidak dapat dikembalikan dari aplikasi. File backup Excel
+                  (.xlsx) akan otomatis diunduh sebelum penghapusan. Angka laporan bulanan &amp;
+                  tahunan tetap aman di Rangkuman Bulanan.
                 </p>
               </div>
 
@@ -269,8 +323,18 @@ export const PurgeOldDetailsModal: React.FC<PurgeOldDetailsModalProps> = ({
                   onClick={() => void handleExecutePurge()}
                   className="min-h-[44px] px-5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Trash2 className="w-4 h-4 shrink-0" />
-                  <span>{isSubmitting ? 'Menghapus...' : 'Hapus Rincian Permanen'}</span>
+                  {isSubmitting ? (
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {purgeStage === 'downloading'
+                      ? '1/2 Mengunduh Backup...'
+                      : purgeStage === 'purging'
+                        ? '2/2 Menghapus Rincian...'
+                        : 'Unduh Backup Excel (.xlsx) & Hapus Permanen'}
+                  </span>
                 </button>
               </div>
             </>

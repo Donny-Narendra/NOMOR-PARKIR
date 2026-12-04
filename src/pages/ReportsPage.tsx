@@ -15,6 +15,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { D1StorageCard } from '../components/D1StorageCard';
 import { PurgeOldDetailsModal } from '../components/PurgeOldDetailsModal';
 import { api, ApiClientError } from '../lib/api';
 import {
@@ -27,6 +28,7 @@ import type {
   DashboardReportResponse,
   PaymentMethod,
   PurgeResponse,
+  StorageStatusResponse,
   UserRole,
 } from '../types/domain';
 
@@ -101,6 +103,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
 
   const [report, setReport] = useState<DashboardReportResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [storageStatus, setStorageStatus] = useState<StorageStatusResponse | null>(null);
+  const [isLoadingStorage, setIsLoadingStorage] = useState<boolean>(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -144,6 +149,36 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
     void loadDashboard();
   }, [loadDashboard]);
 
+  const loadStorageStatus = useCallback(async (): Promise<void> => {
+    if (!isAdmin) {
+      return;
+    }
+    setIsLoadingStorage(true);
+    setStorageError(null);
+    try {
+      const data = await api.reports.storageStatus();
+      setStorageStatus(data);
+    } catch (err) {
+      setStorageError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Gagal memuat status penyimpanan Cloudflare D1.'
+      );
+    } finally {
+      setIsLoadingStorage(false);
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setStorageStatus(null);
+      setStorageError(null);
+      setIsLoadingStorage(false);
+      return;
+    }
+    void loadStorageStatus();
+  }, [isAdmin, loadStorageStatus]);
+
   const handleAuditVipClick = (): void => {
     setMethodFilter('VIP');
     setPage(1);
@@ -174,7 +209,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
             : '.'
         }`
       );
-      await loadDashboard();
+      await Promise.all([loadDashboard(), loadStorageStatus()]);
     } catch (err) {
       setErrorMessage(
         err instanceof ApiClientError ? err.message : 'Gagal mengeksekusi Tutup Buku Bulanan.'
@@ -184,12 +219,15 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
     }
   };
 
-  const handlePurgeSuccess = async (result: PurgeResponse): Promise<void> => {
+  const handlePurgeSuccess = async (
+    result: PurgeResponse,
+    backupFilename: string
+  ): Promise<void> => {
     setErrorMessage(null);
     setSuccessMessage(
-      `Berhasil membersihkan ${result.deleted_rows.toLocaleString('id-ID')} baris rincian transaksi bulan ${result.billing_month}. Angka laporan di Rangkuman Bulanan tetap terjaga.`
+      `Backup ${backupFilename} berhasil diunduh dan ${result.deleted_rows.toLocaleString('id-ID')} baris rincian bulan ${result.billing_month} telah dihapus permanen.`
     );
-    await loadDashboard();
+    await Promise.all([loadDashboard(), loadStorageStatus()]);
   };
 
   const maxTrendRevenue = Math.max(
@@ -444,6 +482,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
           <p className="text-xs text-[#475569] mt-1">Staf, warga lokal &amp; tamu undangan</p>
         </div>
       </div>
+
+      {/* Kartu Pemantau Kapasitas Cloudflare D1 (Khusus ADMIN) */}
+      {isAdmin && (
+        <D1StorageCard
+          status={storageStatus}
+          isLoading={isLoadingStorage}
+          errorMessage={storageError}
+          onOpenPurgeModal={() => setIsPurgeModalOpen(true)}
+        />
+      )}
 
       {/* 3. Baris 2 — Visualisasi Data (65% Kiri / 35% Kanan) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
