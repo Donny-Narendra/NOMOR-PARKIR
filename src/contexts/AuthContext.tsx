@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import {
   clearOfflineSession,
@@ -8,6 +9,7 @@ import {
   toUserPublic,
   verifyOfflineLogin,
 } from '../lib/offlineAuth';
+import { refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import type { LoginPayload, UserPublic } from '../types/domain';
 
 interface AuthContextValue {
@@ -66,6 +68,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsOfflineSession(false);
       setNeedsReauth(false);
       await saveOfflineSession(data.user, 'online');
+
+      const cachedVehicleCount = await offlineDb.cached_vehicles.count();
+      if (cachedVehicleCount === 0) {
+        try {
+          await refreshVehiclesCacheFromApi();
+        } catch {
+          // Non-blocking: PosWorkspacePage tetap punya fallback jika cache kosong
+        }
+      }
     } catch (err) {
       if (err instanceof ApiClientError) {
         const cached = await loadValidOfflineSession();
@@ -100,8 +111,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshSession();
   }, [refreshSession]);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (!isOnline || !isOfflineSession || !user) {
+    if (!isOnline || !isOfflineSession || userId === null) {
       return;
     }
 
@@ -110,7 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const data = await api.auth.me();
         if (cancelled) return;
-        if (data.user.id === user.id) {
+        if (data.user.id === userId) {
           await saveOfflineSession(data.user, 'online');
           setUser(data.user);
           setIsOfflineSession(false);
@@ -130,7 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
     };
-  }, [isOnline, isOfflineSession, user]);
+  }, [isOnline, isOfflineSession, userId]);
 
   const login = useCallback(async (payload: LoginPayload): Promise<UserPublic> => {
     const attemptOfflineLogin = async (): Promise<UserPublic> => {
@@ -155,6 +168,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await api.auth.login(payload);
       await saveOfflineSession(data.user, 'online');
       await saveOfflineUserCredential(data.user, payload.password);
+      try {
+        await refreshVehiclesCacheFromApi();
+      } catch {
+        // Non-blocking: login tetap lanjut meskipun prefetch master tarif gagal sementara
+      }
       setUser(data.user);
       setIsOfflineSession(false);
       setNeedsReauth(false);
@@ -175,6 +193,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await api.auth.login({ username: user.username, password });
       await saveOfflineSession(data.user, 'online');
       await saveOfflineUserCredential(data.user, password);
+      try {
+        await refreshVehiclesCacheFromApi();
+      } catch {
+        // Non-blocking
+      }
       setUser(data.user);
       setIsOfflineSession(false);
       setNeedsReauth(false);

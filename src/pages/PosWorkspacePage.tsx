@@ -14,6 +14,7 @@ import {
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
+import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
 import { printViaRawBT } from '../utils/rawbtPrinter';
 import type {
@@ -57,6 +58,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 }) => {
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const prevLastSyncAtRef = useRef<number>(lastSyncAt);
 
   // Master vehicles & active parked transactions
   const [vehicles, setVehicles] = useState<VehicleType[]>([]);
@@ -93,9 +95,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   };
 
   const loadFromOfflineCache = useCallback(async (): Promise<void> => {
-    const cachedVehicles = await offlineDb.cached_vehicles
-      .filter((v) => v.is_active === 1)
-      .sortBy('shortcut_key');
+    const cachedVehicles = await getCachedActiveVehicles();
     setVehicles(cachedVehicles);
     setSelectedVehicleId((prev) => {
       if (prev && cachedVehicles.some((v) => v.id === prev)) return prev;
@@ -113,20 +113,27 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const loadInitialData = useCallback(async () => {
     setIsLoadingParked(true);
     try {
+      let activeVehicles = await getCachedActiveVehicles();
+
       if (!navigator.onLine) {
         await loadFromOfflineCache();
         return;
       }
 
-      const [vehiclesRes, activeRes] = await Promise.all([
-        api.vehicles.list(),
-        api.parking.active(),
-      ]);
-      const activeVehicles = vehiclesRes.vehicles.filter((v) => v.is_active === 1);
-      await offlineDb.cached_vehicles.clear();
-      await offlineDb.cached_vehicles.bulkPut(vehiclesRes.vehicles);
-      await offlineDb.local_parked.clear();
-      await offlineDb.local_parked.bulkPut(activeRes.transactions);
+      if (activeVehicles.length === 0) {
+        const fetchedVehicles = await refreshVehiclesCacheFromApi();
+        activeVehicles = fetchedVehicles
+          .filter((v) => v.is_active === 1)
+          .sort((a, b) => a.shortcut_key.localeCompare(b.shortcut_key));
+      }
+
+      const activeRes = await api.parking.active();
+      await offlineDb.transaction('rw', offlineDb.local_parked, async () => {
+        await offlineDb.local_parked.clear();
+        if (activeRes.transactions.length > 0) {
+          await offlineDb.local_parked.bulkPut(activeRes.transactions);
+        }
+      });
 
       setVehicles(activeVehicles);
       setSelectedVehicleId((prev) => {
@@ -157,8 +164,11 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   }, [loadInitialData]);
 
   useEffect(() => {
-    if (lastSyncAt > 0 && isOnline) {
+    if (lastSyncAt > prevLastSyncAtRef.current && isOnline) {
+      prevLastSyncAtRef.current = lastSyncAt;
       void loadInitialData();
+    } else if (lastSyncAt !== prevLastSyncAtRef.current) {
+      prevLastSyncAtRef.current = lastSyncAt;
     }
   }, [lastSyncAt, isOnline, loadInitialData]);
 

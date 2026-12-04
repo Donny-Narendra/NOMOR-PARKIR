@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Edit3, Plus, X } from 'lucide-react';
 import { api, ApiClientError } from '../../lib/api';
+import { cacheVehiclesToIndexedDb, upsertCachedVehicle } from '../../lib/vehicleCache';
 import type { UserRole, VehicleType } from '../../types/domain';
 
 interface VehicleRatesTabProps {
@@ -43,6 +44,7 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
     try {
       const data = await api.vehicles.list();
       setVehicles(data.vehicles);
+      await cacheVehiclesToIndexedDb(data.vehicles);
     } catch (err) {
       setErrorMessage(
         err instanceof ApiClientError ? err.message : 'Gagal memuat master tarif kendaraan.'
@@ -86,6 +88,7 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
         shortcut_key: vehicle.shortcut_key,
         is_active: nextActive,
       });
+      await upsertCachedVehicle(updated);
       setVehicles((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
     } catch (err) {
       setErrorMessage(
@@ -124,6 +127,7 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
           shortcut_key: shortcutKey,
           is_active: form.isActive ? 1 : 0,
         });
+        await upsertCachedVehicle(updated);
         setVehicles((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
       } else {
         const { vehicle: created } = await api.vehicles.create({
@@ -132,6 +136,7 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
           shortcut_key: shortcutKey,
           is_active: form.isActive ? 1 : 0,
         });
+        await upsertCachedVehicle(created);
         setVehicles((prev) => [...prev, created]);
       }
       setIsModalOpen(false);

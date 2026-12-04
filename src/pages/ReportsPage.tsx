@@ -9,6 +9,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  RefreshCw,
   Search,
   Trash2,
   TrendingUp,
@@ -258,6 +259,25 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+          <button
+            type="button"
+            disabled={isLoading || isLoadingStorage}
+            onClick={() => {
+              void loadDashboard();
+              if (isAdmin) {
+                void loadStorageStatus();
+              }
+            }}
+            title="Muat ulang data laporan"
+            aria-label="Muat ulang data laporan"
+            className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isLoading || isLoadingStorage ? 'animate-spin' : ''}`}
+            />
+            <span>Refresh</span>
+          </button>
+
           <input
             type="month"
             value={selectedMonth}

@@ -5,6 +5,7 @@ import {
   Clock,
   Lock,
   PlayCircle,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { offlineDb } from '../db/offlineDb';
@@ -531,6 +532,18 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
           </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void loadShifts()}
+                title="Muat ulang data shift"
+                aria-label="Muat ulang data shift"
+                className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+
               <input
                 type="date"
                 value={dateFilter}

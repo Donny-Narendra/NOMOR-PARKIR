@@ -52,15 +52,17 @@ const AuthenticatedWorkspace: React.FC = () => {
     ),
   });
 
+  const userId = user?.id ?? null;
+
   const syncActiveShift = useCallback(async () => {
-    if (!user) {
+    if (userId === null) {
       setActiveShift(null);
       return;
     }
 
     const loadCachedShift = async (): Promise<void> => {
       const cached = await offlineDb.local_active_shift.get('current');
-      if (cached && cached.shift.user_id === user.id) {
+      if (cached && cached.shift.user_id === userId) {
         setActiveShift(cached.shift);
       } else {
         setActiveShift(null);
@@ -93,7 +95,7 @@ const AuthenticatedWorkspace: React.FC = () => {
         await loadCachedShift();
       }
     }
-  }, [user, needsReauth]);
+  }, [userId, needsReauth]);
 
   useEffect(() => {
     void syncActiveShift();
