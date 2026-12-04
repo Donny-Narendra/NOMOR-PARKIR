@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 7 Complete
+> **Current Phase**: Phase 8 Complete
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -13,6 +13,7 @@
 - [x] Responsive UI tanpa horizontal overflow pada Mobile Android (360px–430px), Tablet (768px), dan Desktop (1440px) di seluruh 5 halaman.
 - [x] Cetak instan 1 klik di HP Android untuk printer thermal Bluetooth Classic/SPP & BLE (`58mm`/`80mm`) secara 100% offline via jembatan RawBT (`rawbt:base64,...`) tanpa mengubah D1 API, Dexie.js, maupun mode cetak PC (`webusb`, `bluetooth`, `browser_kiosk`).
 - [x] Admin UI **Bersihkan Rincian Bulan Lama (Safe D1 Purge)** khusus role `ADMIN` dengan 4 pengaman server-side agar kuota Cloudflare D1 tetap di bawah 500 MB tanpa memengaruhi angka laporan di `monthly_summaries`.
+- [x] Admin UI **Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1** khusus role `ADMIN` (tanpa soft delete, tanpa `VACUUM`, fail-safe auto-backup `.xlsx` client-side, serta kartu monitoring pemakaian D1 terhadap batas 500 MB).
 
 ## Phases
 
@@ -82,3 +83,13 @@
 - Cloudflare Pages Function `POST /api/reports/purge` (khusus `ADMIN`) dengan 4 pengaman wajib server-side: validasi `YYYY-MM` & tolak `>= current_month` (`400`), cek eksistensi `monthly_summaries` (`409`), hapus aman `WHERE billing_month = ? AND status != 'PARKED'`, kembalikan `{ success: true, billing_month, deleted_rows }`
 - Tombol **"Bersihkan Rincian Bulan Lama"** (outline danger + ikon tempat sampah, khusus `ADMIN`) di sebelah **"Tutup Buku Bulanan"** dan modal konfirmasi responsif (`PurgeOldDetailsModal.tsx`) sesuai Design System NOMOR-PARKIR (Slate 50/900, Danger Red `#DC2626`)
 - Verifikasi empiris (`npm run typecheck`, `npm run typecheck:functions`, `npm run build`, dan uji `curl` D1 lokal: `403`, `400`, `409`, serta `200` dengan angka `GET /api/reports/dashboard` 100% identik sebelum vs sesudah purge)
+
+### Phase 8: Admin UI: Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1
+**Status**: ✅ Complete
+**Objective**: Menyediakan fitur **Hard Delete** permanen (tanpa soft delete dan tanpa `VACUUM`) bagi `ADMIN` untuk membersihkan rincian transaksi bulan lama yang sudah di-rollup dengan **Auto-Backup Excel (`.xlsx`)** fail-safe di sisi browser sebelum penghapusan, serta menambahkan **Kartu Pemantau Storage Cloudflare D1** di Dashboard Admin untuk memantau pemakaian ruang terhadap batas 500 MB secara real-time.
+**Deliverables**:
+- Cloudflare Pages Function `GET /api/reports/storage-status` (khusus `ADMIN`) mengembalikan ukuran DB aktual (`meta.size_after` + fallback `PRAGMA page_count * PRAGMA page_size`), persentase terhadap 500 MB, serta hitungan baris tabel utama (`total_transactions`, `current_month_transactions`, `purgeable_old_transactions`, `monthly_summaries`, `shifts`)
+- Pembaruan `POST /api/reports/purge` (khusus `ADMIN`) mengembalikan `db_size_bytes_after` pasca Hard Delete permanen (`DELETE FROM parking_transactions WHERE billing_month = ? AND status != 'PARKED'`) tanpa `VACUUM`, berdampingan dengan `GET /api/reports/purgeable-months` dan `GET /api/reports/export-month`
+- Generator backup Excel client-side (`src/utils/exportMonthBackupXlsx.ts`) menggunakan `xlsx` (SheetJS) dengan 2 worksheet (`Rangkuman Bulanan` + baris Total & `Rincian Transaksi` dengan nominal bertipe `number` dan auto-fit column width)
+- Kartu Informasi **"Penyimpanan Database (Cloudflare D1)"** (`src/components/D1StorageCard.tsx`, khusus `ADMIN`) di `ReportsPage.tsx` lengkap dengan progress bar dinamis (Hijau `< 60%`, Amber `60%–85%`, Merah `> 85%`), rincian jumlah baris, tombol aksi langsung dengan badge baris siap hapus, dan auto-refresh pasca purge
+- Pembaruan modal konfirmasi Hard Delete (`src/components/PurgeOldDetailsModal.tsx`) dengan peringatan permanen, alur progres 2 tahap fail-safe (unduh `.xlsx` -> jeda `500ms` -> hard delete), dan verifikasi empiris (`npm run typecheck`, `npm run build`, uji `curl` D1 lokal, dan uji unduh `.xlsx`)

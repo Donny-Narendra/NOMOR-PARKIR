@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-04T18:27:00+07:00
+updated: 2026-12-04T18:50:15+07:00
 ---
 
 # Project State
@@ -7,19 +7,19 @@ updated: 2026-12-04T18:27:00+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 7 - Admin UI: Bersihkan Rincian Bulan Lama (Safe D1 Purge)
-**Status:** Complete (Plans 7.1 & 7.2 executed & empirically verified)
-**Plan:** 7.1 - 7.2 complete (`.gsd/phases/7/SUMMARY.md` created)
+**Phase:** 8 - Admin UI: Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1
+**Status:** Complete (Plans 8.1 & 8.2 executed, awaiting `/verify 8`)
+**Plan:** 8.1 - 8.2 completed (`.gsd/phases/8/8-1-SUMMARY.md`, `.gsd/phases/8/8-2-SUMMARY.md`)
 
 ## Last Action
 
-Eksekusi Phase 7 (`/execute 7`) selesai untuk Plan 7.1 (`c619e47`) dan Plan 7.2 (`94a5ab9`) dengan laporan di `.gsd/phases/7/SUMMARY.md`:
-- `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` lulus (exit code 0, nol `any`).
-- Uji empiris `curl` ke Cloudflare D1 lokal memverifikasi `403` non-ADMIN, `400` bulan berjalan, `409` bulan lalu belum rollup, serta `200` purge aman yang mempertahankan baris `PARKED` dan menjaga respons `GET /api/reports/dashboard` 100% identik sebelum vs sesudah.
+Eksekusi Phase 8 (`/execute 8`) selesai melalui `gsd-executor`:
+- Plan 8.1 (3/3 tasks, 0 deviations, commits `7d1000a`, `74a0ba3`, `13d7a6f`) — ringkasan di `.gsd/phases/8/8-1-SUMMARY.md`.
+- Plan 8.2 (3/3 tasks, 2 deviations, commits `ab55fe7`, `5600928`) — ringkasan di `.gsd/phases/8/8-2-SUMMARY.md`.
 
 ## Next Steps
 
-1. Jalankan `/verify 7` bila ingin menjalankan audit independen formal terhadap seluruh must-haves Phase 7.
+1. Jalankan `/verify 8` untuk audit empiris independen Phase 8 terhadap must-haves.
 
 ## Active Decisions
 
