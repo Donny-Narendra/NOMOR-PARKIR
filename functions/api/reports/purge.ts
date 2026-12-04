@@ -6,6 +6,42 @@ interface SummaryCountRow {
   cnt: number | null;
 }
 
+interface PageCountRow {
+  page_count?: number | null;
+}
+
+interface PageSizeRow {
+  page_size?: number | null;
+}
+
+async function resolveDbSizeBytes(
+  db: D1Database,
+  sizeAfterCandidate: unknown
+): Promise<number> {
+  if (
+    typeof sizeAfterCandidate === 'number' &&
+    Number.isFinite(sizeAfterCandidate) &&
+    sizeAfterCandidate > 0
+  ) {
+    return sizeAfterCandidate;
+  }
+
+  try {
+    const [pageCountRow, pageSizeRow] = await Promise.all([
+      db.prepare('PRAGMA page_count').first<PageCountRow>(),
+      db.prepare('PRAGMA page_size').first<PageSizeRow>(),
+    ]);
+    const pageCount =
+      typeof pageCountRow?.page_count === 'number' ? pageCountRow.page_count : 0;
+    const pageSize =
+      typeof pageSizeRow?.page_size === 'number' ? pageSizeRow.page_size : 0;
+    const computed = pageCount * pageSize;
+    return Number.isFinite(computed) && computed > 0 ? computed : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const auth = await requireRoles(context, ['ADMIN']);
   if (!auth.ok) {
@@ -53,12 +89,17 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     .run();
 
   const deletedRows = deleteResult.meta.changes ?? 0;
+  const dbSizeBytesAfter = await resolveDbSizeBytes(
+    context.env.DB,
+    deleteResult.meta?.size_after
+  );
 
   // Safeguard 4: Return structured confirmation payload
   const responseBody: PurgeResponse = {
     success: true,
     billing_month: billingMonth,
     deleted_rows: deletedRows,
+    db_size_bytes_after: dbSizeBytesAfter,
   };
 
   return jsonResponse(responseBody, 200);
