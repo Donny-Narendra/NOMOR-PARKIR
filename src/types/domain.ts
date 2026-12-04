@@ -261,6 +261,58 @@ export interface PurgeResponse {
   success: true;
   billing_month: string;
   deleted_rows: number;
+  db_size_bytes_after: number;
+}
+
+export interface StorageStatusCounts {
+  total_transactions: number;
+  current_month_transactions: number;
+  purgeable_old_transactions: number;
+  monthly_summaries: number;
+  shifts: number;
+}
+
+export interface StorageStatusResponse {
+  db_size_bytes: number;
+  db_size_mb: number;
+  max_limit_mb: number;
+  usage_percent: number;
+  counts: StorageStatusCounts;
+}
+
+export interface ExportMonthSummaryItem {
+  vehicle_type_id: number;
+  vehicle_name: string;
+  total_vehicles: number;
+  total_cash_count: number;
+  total_cash_amount: number;
+  total_qris_count: number;
+  total_qris_amount: number;
+  total_vip_count: number;
+  total_revenue: number;
+  closed_at: string;
+}
+
+export interface ExportMonthTransactionRow {
+  ticket_number: string;
+  plate_number: string;
+  vehicle_name: string;
+  entry_time: string;
+  exit_time: string | null;
+  status: ParkingStatus;
+  payment_method: PaymentMethod | null;
+  amount: number;
+  is_vip: number;
+  vip_reason: string | null;
+  entry_shift_id: number;
+  exit_shift_id: number | null;
+}
+
+export interface ExportMonthResponse {
+  billing_month: string;
+  total_rows: number;
+  summaries: ExportMonthSummaryItem[];
+  rows: ExportMonthTransactionRow[];
 }
 
 export interface ApiErrorResponse {

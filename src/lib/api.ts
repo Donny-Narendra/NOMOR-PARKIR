@@ -4,6 +4,7 @@ import type {
   CreateUserPayload,
   CreateVehiclePayload,
   DashboardReportResponse,
+  ExportMonthResponse,
   LoginPayload,
   OpenShiftPayload,
   ParkingEntryPayload,
@@ -16,6 +17,7 @@ import type {
   RollupPayload,
   RollupResponse,
   ShiftRecord,
+  StorageStatusResponse,
   SyncBatchPayload,
   SyncBatchResponse,
   UpdateUserPayload,
@@ -188,10 +190,21 @@ export const api = {
       requestJson<PurgeableMonthItem[]>('/api/reports/purgeable-months', {
         method: 'GET',
       }),
+    exportMonth: (billingMonth: string): Promise<ExportMonthResponse> => {
+      const search = new URLSearchParams({ billing_month: billingMonth });
+      return requestJson<ExportMonthResponse>(
+        `/api/reports/export-month?${search.toString()}`,
+        { method: 'GET' }
+      );
+    },
     purge: (payload: PurgePayload): Promise<PurgeResponse> =>
       requestJson<PurgeResponse>('/api/reports/purge', {
         method: 'POST',
         body: JSON.stringify(payload),
+      }),
+    storageStatus: (): Promise<StorageStatusResponse> =>
+      requestJson<StorageStatusResponse>('/api/reports/storage-status', {
+        method: 'GET',
       }),
   },
 };
