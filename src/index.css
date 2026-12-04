@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bg-geometric-subtle {
+    background-color: #F8FAFC;
+    background-image:
+      linear-gradient(to right, rgba(226, 232, 240, 0.45) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(226, 232, 240, 0.45) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .thermal-edge-top {
+    background-image: radial-gradient(circle at 6px 0, transparent 4px, #FFFFFF 4.5px);
+    background-size: 12px 6px;
+    background-repeat: repeat-x;
+    height: 6px;
+  }
+
+  .thermal-edge-bottom {
+    background-image: radial-gradient(circle at 6px 6px, transparent 4px, #FFFFFF 4.5px);
+    background-size: 12px 6px;
+    background-repeat: repeat-x;
+    height: 6px;
+  }
+}

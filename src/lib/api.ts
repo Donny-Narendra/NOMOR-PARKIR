@@ -1,0 +1,190 @@
+import type {
+  ApiErrorResponse,
+  CloseShiftPayload,
+  CreateUserPayload,
+  CreateVehiclePayload,
+  DashboardReportResponse,
+  LoginPayload,
+  OpenShiftPayload,
+  ParkingEntryPayload,
+  ParkingExitPayload,
+  ParkingTransaction,
+  PaymentMethod,
+  RollupPayload,
+  RollupResponse,
+  ShiftRecord,
+  SyncBatchPayload,
+  SyncBatchResponse,
+  UpdateUserPayload,
+  UpdateVehiclePayload,
+  UserPublic,
+  VehicleType,
+} from '../types/domain';
+
+export class ApiClientError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    ...init,
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    let message = `Permintaan gagal (HTTP ${response.status})`;
+    try {
+      const errBody = (await response.json()) as Partial<ApiErrorResponse>;
+      if (typeof errBody.error === 'string' && errBody.error.length > 0) {
+        message = errBody.error;
+      }
+    } catch {
+      // Ignore invalid JSON error bodies
+    }
+    throw new ApiClientError(message, response.status);
+  }
+
+  return (await response.json()) as T;
+}
+
+export const api = {
+  auth: {
+    me: (): Promise<{ user: UserPublic }> =>
+      requestJson<{ user: UserPublic }>('/api/auth/me', { method: 'GET' }),
+    login: (payload: LoginPayload): Promise<{ user: UserPublic }> =>
+      requestJson<{ user: UserPublic }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    logout: (): Promise<{ ok: boolean }> =>
+      requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  },
+  vehicles: {
+    list: (): Promise<{ vehicles: VehicleType[] }> =>
+      requestJson<{ vehicles: VehicleType[] }>('/api/master/vehicles', { method: 'GET' }),
+    create: (payload: CreateVehiclePayload): Promise<{ vehicle: VehicleType }> =>
+      requestJson<{ vehicle: VehicleType }>('/api/master/vehicles', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    update: (id: number, payload: UpdateVehiclePayload): Promise<{ vehicle: VehicleType }> =>
+      requestJson<{ vehicle: VehicleType }>(`/api/master/vehicles/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+  },
+  users: {
+    list: (): Promise<{ users: UserPublic[] }> =>
+      requestJson<{ users: UserPublic[] }>('/api/users', { method: 'GET' }),
+    create: (payload: CreateUserPayload): Promise<{ user: UserPublic }> =>
+      requestJson<{ user: UserPublic }>('/api/users', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    update: (id: number, payload: UpdateUserPayload): Promise<{ user: UserPublic }> =>
+      requestJson<{ user: UserPublic }>(`/api/users/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+  },
+  shifts: {
+    list: (params?: {
+      date?: string;
+      status?: string;
+    }): Promise<{ activeShift: ShiftRecord | null; shifts: ShiftRecord[] }> => {
+      const search = new URLSearchParams();
+      if (params?.date) search.set('date', params.date);
+      if (params?.status) search.set('status', params.status);
+      const qs = search.toString();
+      return requestJson<{ activeShift: ShiftRecord | null; shifts: ShiftRecord[] }>(
+        `/api/shifts${qs ? `?${qs}` : ''}`,
+        { method: 'GET' }
+      );
+    },
+    open: (payload: OpenShiftPayload): Promise<{ shift: ShiftRecord }> =>
+      requestJson<{ shift: ShiftRecord }>('/api/shifts/open', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    close: (id: number, payload: CloseShiftPayload): Promise<{ shift: ShiftRecord }> =>
+      requestJson<{ shift: ShiftRecord }>(`/api/shifts/${id}/close`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    verify: (id: number): Promise<{ shift: ShiftRecord }> =>
+      requestJson<{ shift: ShiftRecord }>(`/api/shifts/${id}/verify`, {
+        method: 'POST',
+      }),
+  },
+  parking: {
+    active: (q?: string): Promise<{ transactions: ParkingTransaction[] }> => {
+      const search = new URLSearchParams();
+      if (q && q.trim().length > 0) search.set('q', q.trim());
+      const qs = search.toString();
+      return requestJson<{ transactions: ParkingTransaction[] }>(
+        `/api/parking/active${qs ? `?${qs}` : ''}`,
+        { method: 'GET' }
+      );
+    },
+    entry: (payload: ParkingEntryPayload): Promise<{ transaction: ParkingTransaction }> =>
+      requestJson<{ transaction: ParkingTransaction }>('/api/parking/entry', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    exit: (
+      payload: ParkingExitPayload
+    ): Promise<{ transaction: ParkingTransaction; activeShift: ShiftRecord | null }> =>
+      requestJson<{ transaction: ParkingTransaction; activeShift: ShiftRecord | null }>(
+        '/api/parking/exit',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+  },
+  sync: {
+    batch: (payload: SyncBatchPayload): Promise<SyncBatchResponse> =>
+      requestJson<SyncBatchResponse>('/api/sync/batch', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  },
+  reports: {
+    dashboard: (params?: {
+      month?: string;
+      q?: string;
+      vehicle_type_id?: number;
+      payment_method?: PaymentMethod | '';
+      page?: number;
+      pageSize?: number;
+    }): Promise<DashboardReportResponse> => {
+      const search = new URLSearchParams();
+      if (params?.month) search.set('month', params.month);
+      if (params?.q && params.q.trim().length > 0) search.set('q', params.q.trim());
+      if (params?.vehicle_type_id) search.set('vehicle_type_id', String(params.vehicle_type_id));
+      if (params?.payment_method) search.set('payment_method', params.payment_method);
+      if (params?.page) search.set('page', String(params.page));
+      if (params?.pageSize) search.set('pageSize', String(params.pageSize));
+      const qs = search.toString();
+      return requestJson<DashboardReportResponse>(
+        `/api/reports/dashboard${qs ? `?${qs}` : ''}`,
+        { method: 'GET' }
+      );
+    },
+    rollup: (payload: RollupPayload): Promise<RollupResponse> =>
+      requestJson<RollupResponse>('/api/reports/rollup', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  },
+};

@@ -1,0 +1,409 @@
+import React, { useState } from 'react';
+import { Bluetooth, CheckCircle2, Link2, Monitor, Printer, Save, Unplug, Usb } from 'lucide-react';
+import {
+  connectPrinterDevice,
+  disconnectPrinterDevice,
+  getConnectedPrinterStatus,
+  loadPrinterConfig,
+  printParkingTicket,
+  savePrinterConfig,
+  type ConnectedPrinterStatus,
+} from '../../lib/printer';
+import { formatRupiahPlain, type PrintableTicketData } from '../../lib/thermalEscPos';
+import type { PrinterPaperWidth, PrinterPrintMode, ThermalPrinterConfig } from '../../types/domain';
+
+const SAMPLE_TICKET: PrintableTicketData = {
+  ticketNumber: 'PK-0842',
+  plateNumber: 'B 1234 XYZ',
+  vehicleName: 'Mobil Pribadi',
+  entryTimeFormatted: '09:15 WIB',
+  amount: 5000,
+};
+
+export const PrinterConfigTab: React.FC = () => {
+  const [config, setConfig] = useState<ThermalPrinterConfig>(() => loadPrinterConfig());
+  const [connStatus, setConnStatus] = useState<ConnectedPrinterStatus>(() =>
+    getConnectedPrinterStatus()
+  );
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [isConnecting, setIsConnecting] = useState<boolean>(false);
+  const [isPrinting, setIsPrinting] = useState<boolean>(false);
+
+  const refreshStatus = (): void => {
+    setConnStatus(getConnectedPrinterStatus());
+  };
+
+  const handleSave = (e: React.FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    savePrinterConfig(config);
+    setFeedback({
+      ok: true,
+      text: 'Konfigurasi printer thermal berhasil disimpan di perangkat ini.',
+    });
+  };
+
+  const handleConnectDevice = async (): Promise<void> => {
+    savePrinterConfig(config);
+    setIsConnecting(true);
+    setFeedback(null);
+    try {
+      const res = await connectPrinterDevice(config.mode);
+      refreshStatus();
+      setFeedback({ ok: res.ok, text: res.message });
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handleDisconnectDevice = async (): Promise<void> => {
+    await disconnectPrinterDevice();
+    refreshStatus();
+    setFeedback({ ok: true, text: 'Koneksi perangkat printer diputuskan.' });
+  };
+
+  const handleTestPrint = async (): Promise<void> => {
+    savePrinterConfig(config);
+    setIsPrinting(true);
+    setFeedback(null);
+    try {
+      const result = await printParkingTicket(SAMPLE_TICKET, config);
+      refreshStatus();
+      setFeedback({ ok: result.ok, text: result.message });
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const setMode = (mode: PrinterPrintMode): void => {
+    setConfig((prev) => ({ ...prev, mode }));
+  };
+
+  const setPaperWidth = (paperWidth: PrinterPaperWidth): void => {
+    setConfig((prev) => ({ ...prev, paperWidth }));
+  };
+
+  const isDirectMode = config.mode === 'webusb' || config.mode === 'bluetooth';
+  const activeDeviceLabel =
+    config.mode === 'webusb'
+      ? connStatus.usbLabel
+      : config.mode === 'bluetooth'
+        ? connStatus.bluetoothLabel
+        : 'Driver OS / Browser Print';
+  const isDeviceConnected =
+    config.mode === 'webusb'
+      ? connStatus.usbConnected
+      : config.mode === 'bluetooth'
+        ? connStatus.bluetoothConnected
+        : true;
+
+  return (
+    <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
+      <div className="px-6 py-5 border-b border-[#E2E8F0]">
+        <h2 className="font-headline text-lg font-bold text-[#0F172A]">
+          Konfigurasi Printer Thermal
+        </h2>
+        <p className="text-sm text-[#475569] mt-0.5">
+          Pilih koneksi USB Direct (Desktop), Bluetooth Mini Printer (Desktop &amp; Android), atau
+          Browser Print.
+        </p>
+      </div>
+
+      <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Kiri: Form Konfigurasi */}
+        <form className="lg:col-span-7 space-y-5" onSubmit={handleSave}>
+          {feedback && (
+            <div
+              role="status"
+              className={`p-3.5 rounded-lg border text-sm font-medium flex items-center gap-2.5 ${
+                feedback.ok
+                  ? 'border-[#16A34A]/40 bg-[#DCFCE7] text-[#14532D]'
+                  : 'border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F]'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          {/* Mode Cetak */}
+          <div>
+            <span className="block text-sm font-semibold text-[#0F172A] mb-2">
+              Metode Koneksi Printer
+            </span>
+            <div className="grid grid-cols-1 gap-2.5">
+              <label
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
+                  config.mode === 'webusb'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="printer-mode"
+                  checked={config.mode === 'webusb'}
+                  onChange={() => setMode('webusb')}
+                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <Usb className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <div>
+                  <div className="text-sm font-semibold text-[#0F172A]">
+                    USB Direct (WebUSB — Desktop PC)
+                  </div>
+                  <div className="text-xs text-[#475569]">
+                    Terhubung langsung ke printer thermal USB tanpa dialog COM port
+                  </div>
+                </div>
+              </label>
+
+              <label
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
+                  config.mode === 'bluetooth'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="printer-mode"
+                  checked={config.mode === 'bluetooth'}
+                  onChange={() => setMode('bluetooth')}
+                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <Bluetooth className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <div>
+                  <div className="text-sm font-semibold text-[#0F172A]">
+                    Bluetooth Mini Printer (Desktop &amp; Android)
+                  </div>
+                  <div className="text-xs text-[#475569]">
+                    Pairing langsung via Web Bluetooth (BLE) untuk mini thermal printer 58mm/80mm
+                  </div>
+                </div>
+              </label>
+
+              <label
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
+                  config.mode === 'browser_kiosk'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="printer-mode"
+                  checked={config.mode === 'browser_kiosk'}
+                  onChange={() => setMode('browser_kiosk')}
+                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <Monitor className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <div>
+                  <div className="text-sm font-semibold text-[#0F172A]">
+                    Browser Print / Driver OS (USB &amp; Bluetooth Classic)
+                  </div>
+                  <div className="text-xs text-[#475569]">
+                    Menggunakan driver printer Windows/Android atau layanan print sistem
+                  </div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          {/* Panel Hubungkan Perangkat untuk WebUSB / Bluetooth */}
+          {isDirectMode && (
+            <div className="p-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[#475569]">Status Perangkat</p>
+                <p className="text-sm font-bold text-[#0F172A] mt-0.5 flex items-center gap-2">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      isDeviceConnected ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                    }`}
+                  />
+                  <span>
+                    {isDeviceConnected && activeDeviceLabel
+                      ? `Terhubung: ${activeDeviceLabel}`
+                      : 'Belum terhubung — klik Hubungkan Printer'}
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleConnectDevice()}
+                  disabled={isConnecting}
+                  className="min-h-[44px] px-4 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>{isConnecting ? 'Menghubungkan...' : 'Hubungkan Printer'}</span>
+                </button>
+                {isDeviceConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectDevice()}
+                    className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#FEF2F2] text-xs font-semibold text-[#DC2626] inline-flex items-center gap-1"
+                  >
+                    <Unplug className="w-4 h-4" />
+                    <span>Putuskan</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Lebar Kertas */}
+          <div>
+            <span className="block text-sm font-semibold text-[#0F172A] mb-2">Lebar Kertas</span>
+            <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 gap-1">
+              {(['58mm', '80mm'] as const).map((width) => {
+                const selected = config.paperWidth === width;
+                return (
+                  <button
+                    key={width}
+                    type="button"
+                    onClick={() => setPaperWidth(width)}
+                    className={`min-h-[44px] px-5 rounded-md font-mono-tabular text-sm transition-colors ${
+                      selected
+                        ? 'bg-[#2563EB] text-white font-bold'
+                        : 'text-[#475569] font-medium hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {width}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Nama Tempat Wisata */}
+          <div>
+            <label
+              htmlFor="printer-venue-name"
+              className="block text-sm font-semibold text-[#0F172A] mb-1.5"
+            >
+              Nama Tempat Wisata
+            </label>
+            <input
+              id="printer-venue-name"
+              type="text"
+              value={config.venueName}
+              onChange={(e) => setConfig((prev) => ({ ...prev, venueName: e.target.value }))}
+              placeholder="WISATA ALAM TELAGA BIRU"
+              className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] text-sm font-semibold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+            />
+          </div>
+
+          {/* Pesan Footer Karcis */}
+          <div>
+            <label
+              htmlFor="printer-footer-msg"
+              className="block text-sm font-semibold text-[#0F172A] mb-1.5"
+            >
+              Pesan Footer Karcis
+            </label>
+            <input
+              id="printer-footer-msg"
+              type="text"
+              value={config.footerMessage}
+              onChange={(e) => setConfig((prev) => ({ ...prev, footerMessage: e.target.value }))}
+              placeholder="Terima kasih atas kunjungan Anda. Simpan karcis ini."
+              className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+            />
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className="min-h-[44px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+            >
+              <Save className="w-4 h-4" />
+              <span>Simpan Konfigurasi</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleTestPrint()}
+              disabled={isPrinting}
+              className="min-h-[44px] px-5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-60"
+            >
+              <Printer className="w-4 h-4 text-[#2563EB]" />
+              <span>{isPrinting ? 'Mencetak...' : 'Tes Cetak Karcis'}</span>
+            </button>
+          </div>
+        </form>
+
+        {/* Kanan: Preview Struk Thermal Hitam-Putih Bergerigi */}
+        <div className="lg:col-span-5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-6 flex flex-col items-center">
+          <div className="w-full flex items-center justify-between mb-4">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#475569]">
+              Preview Struk Thermal
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full bg-[#FFFFFF] border border-[#E2E8F0] font-mono-tabular text-xs font-bold text-[#0F172A]">
+              {config.paperWidth}
+            </span>
+          </div>
+
+          <div
+            className={`${
+              config.paperWidth === '80mm' ? 'w-[320px]' : 'w-[260px]'
+            } transition-all duration-150 drop-shadow-sm`}
+          >
+            <div className="thermal-edge-top" />
+            <div className="bg-[#FFFFFF] px-4 py-5 font-mono-tabular text-[#0F172A] text-xs leading-relaxed border-x border-[#E2E8F0]">
+              <div className="text-center border-b border-dashed border-[#475569] pb-3 mb-3">
+                <p className="font-bold text-sm tracking-tight uppercase">
+                  {config.venueName.trim() || 'NAMA TEMPAT WISATA'}
+                </p>
+                <p className="text-[11px] text-[#475569] mt-0.5">KARCIS PARKIR RESMI</p>
+              </div>
+
+              <div className="space-y-1.5 border-b border-dashed border-[#475569] pb-3 mb-3">
+                <div className="flex justify-between">
+                  <span className="text-[#475569]">No. Karcis</span>
+                  <span className="font-bold">{SAMPLE_TICKET.ticketNumber}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#475569]">Plat Nomor</span>
+                  <span className="font-bold">{SAMPLE_TICKET.plateNumber}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#475569]">Kendaraan</span>
+                  <span>{SAMPLE_TICKET.vehicleName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#475569]">Jam Masuk</span>
+                  <span>{SAMPLE_TICKET.entryTimeFormatted}</span>
+                </div>
+                <div className="flex justify-between pt-1.5 border-t border-dotted border-[#CBD5E1] text-sm">
+                  <span className="font-bold">TARIF</span>
+                  <span className="font-bold">{formatRupiahPlain(SAMPLE_TICKET.amount)}</span>
+                </div>
+              </div>
+
+              {/* Minimalist Barcode */}
+              <div className="flex flex-col items-center justify-center py-2 mb-3">
+                <div aria-hidden="true" className="flex items-end gap-[2px] h-9 px-3">
+                  {[2, 4, 1, 3, 2, 1, 4, 2, 3, 1, 2, 4, 1, 3, 2].map((barWidth, idx) => (
+                    <div
+                      key={idx}
+                      style={{ width: `${barWidth}px` }}
+                      className="h-full bg-[#0F172A]"
+                    />
+                  ))}
+                </div>
+                <span className="text-[10px] tracking-widest mt-1">{SAMPLE_TICKET.ticketNumber}</span>
+              </div>
+
+              <div className="text-center border-t border-dashed border-[#475569] pt-3">
+                <p className="text-[11px] leading-snug">
+                  {config.footerMessage.trim() || 'Terima kasih atas kunjungan Anda.'}
+                </p>
+              </div>
+            </div>
+            <div className="thermal-edge-bottom" />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

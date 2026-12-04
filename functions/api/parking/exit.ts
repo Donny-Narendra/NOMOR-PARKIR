@@ -1,0 +1,160 @@
+import type {
+  ParkingExitPayload,
+  ParkingTransaction,
+  PaymentMethod,
+  ShiftRecord,
+} from '../../../src/types/domain';
+import { requireRoles } from '../_lib/auth-middleware';
+import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
+import { computeLiveShiftTotals } from '../shifts/index';
+
+function isValidPaymentMethod(method: unknown): method is PaymentMethod {
+  return method === 'CASH' || method === 'QRIS' || method === 'VIP';
+}
+
+export const onRequestPost = async (context: ApiContext): Promise<Response> => {
+  const auth = await requireRoles(context, ['ADMIN', 'PENGAWAS', 'PETUGAS']);
+  if (!auth.ok) {
+    return auth.response;
+  }
+
+  let body: Partial<ParkingExitPayload>;
+  try {
+    body = (await context.request.json()) as Partial<ParkingExitPayload>;
+  } catch {
+    return errorResponse('Payload JSON tidak valid.', 400);
+  }
+
+  const transactionId =
+    typeof body.transaction_id === 'string' ? body.transaction_id.trim() : '';
+  const paymentMethod = body.payment_method;
+  const vipReason = typeof body.vip_reason === 'string' ? body.vip_reason.trim() : '';
+
+  if (!transactionId) {
+    return errorResponse('ID transaksi wajib diisi.', 400);
+  }
+  if (!isValidPaymentMethod(paymentMethod)) {
+    return errorResponse('Metode pembayaran harus CASH, QRIS, atau VIP.', 400);
+  }
+  if (paymentMethod === 'VIP' && !vipReason) {
+    return errorResponse('Alasan Gratis / VIP wajib dipilih atau diisi.', 400);
+  }
+
+  const openShiftRow = await context.env.DB.prepare(
+    `SELECT
+       s.id,
+       s.user_id,
+       u.full_name AS user_full_name,
+       s.opened_at,
+       s.closed_at,
+       s.opening_cash,
+       s.expected_cash,
+       s.actual_cash,
+       s.expected_qris,
+       s.vip_count,
+       s.status,
+       s.verified_by,
+       NULL AS verified_by_name,
+       s.notes
+     FROM shifts s
+     INNER JOIN users u ON u.id = s.user_id
+     WHERE s.user_id = ? AND s.status = 'OPEN'
+     ORDER BY s.id DESC LIMIT 1`
+  )
+    .bind(auth.user.id)
+    .first<ShiftRecord>();
+
+  if (!openShiftRow) {
+    return errorResponse(
+      'Belum ada shift aktif. Buka shift terlebih dahulu di menu Manajemen Shift.',
+      400
+    );
+  }
+
+  const existing = await context.env.DB.prepare(
+    `SELECT
+       pt.id,
+       pt.ticket_number,
+       pt.plate_number,
+       pt.vehicle_type_id,
+       vt.name AS vehicle_name,
+       vt.flat_rate,
+       vt.shortcut_key,
+       pt.entry_time,
+       pt.exit_time,
+       pt.entry_shift_id,
+       pt.exit_shift_id,
+       pt.status,
+       pt.payment_method,
+       pt.amount,
+       pt.is_vip,
+       pt.vip_reason,
+       pt.billing_month,
+       pt.created_at
+     FROM parking_transactions pt
+     INNER JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
+     WHERE pt.id = ? LIMIT 1`
+  )
+    .bind(transactionId)
+    .first<ParkingTransaction>();
+
+  if (!existing) {
+    return errorResponse('Transaksi parkir tidak ditemukan.', 404);
+  }
+
+  if (existing.status !== 'PARKED') {
+    return errorResponse('Transaksi ini sudah diselesaikan atau dibatalkan.', 409);
+  }
+
+  const exitTime = new Date().toISOString();
+  const isVip = paymentMethod === 'VIP' ? 1 : 0;
+  const finalAmount = paymentMethod === 'VIP' ? 0 : existing.flat_rate;
+  const finalVipReason = paymentMethod === 'VIP' ? vipReason : null;
+
+  await context.env.DB.prepare(
+    `UPDATE parking_transactions
+     SET status = 'COMPLETED',
+         exit_time = ?,
+         exit_shift_id = ?,
+         payment_method = ?,
+         amount = ?,
+         is_vip = ?,
+         vip_reason = ?
+     WHERE id = ? AND status = 'PARKED'`
+  )
+    .bind(
+      exitTime,
+      openShiftRow.id,
+      paymentMethod,
+      finalAmount,
+      isVip,
+      finalVipReason,
+      transactionId
+    )
+    .run();
+
+  const updatedShift = await computeLiveShiftTotals(context.env.DB, openShiftRow);
+  await context.env.DB.prepare(
+    'UPDATE shifts SET expected_cash = ?, expected_qris = ?, vip_count = ? WHERE id = ?'
+  )
+    .bind(
+      updatedShift.expected_cash,
+      updatedShift.expected_qris,
+      updatedShift.vip_count,
+      openShiftRow.id
+    )
+    .run();
+
+  const transaction: ParkingTransaction = {
+    ...existing,
+    exit_time: exitTime,
+    exit_shift_id: openShiftRow.id,
+    status: 'COMPLETED',
+    payment_method: paymentMethod,
+    amount: finalAmount,
+    is_vip: isVip,
+    vip_reason: finalVipReason,
+  };
+
+  return jsonResponse({ transaction, activeShift: updatedShift }, 200);
+};

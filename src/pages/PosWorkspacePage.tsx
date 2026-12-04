@@ -1,0 +1,792 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Banknote,
+  CheckCircle2,
+  Crown,
+  Printer,
+  QrCode,
+  Search,
+  Ticket,
+} from 'lucide-react';
+import { offlineDb } from '../db/offlineDb';
+import { api, ApiClientError } from '../lib/api';
+import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
+import type {
+  ParkingTransaction,
+  PaymentMethod,
+  ShiftRecord,
+  VehicleType,
+} from '../types/domain';
+
+interface PosWorkspacePageProps {
+  activeShift: ShiftRecord | null;
+  isOnline: boolean;
+  lastSyncAt: number;
+  onQueueChanged: () => Promise<void>;
+  onActiveShiftChange: (shift: ShiftRecord | null) => void;
+  onGoToShifts: () => void;
+}
+
+const VIP_REASONS = ['Staf', 'Warga Lokal', 'Tamu Undangan'] as const;
+
+function formatRupiah(amount: number): string {
+  return `Rp ${amount.toLocaleString('id-ID')}`;
+}
+
+function formatTimeWib(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${date.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })} WIB`;
+}
+
+export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
+  activeShift,
+  isOnline,
+  lastSyncAt,
+  onQueueChanged,
+  onActiveShiftChange,
+  onGoToShifts,
+}) => {
+  const plateInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Master vehicles & active parked transactions
+  const [vehicles, setVehicles] = useState<VehicleType[]>([]);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
+  const [plateNumber, setPlateNumber] = useState<string>('');
+  const [isSubmittingEntry, setIsSubmittingEntry] = useState<boolean>(false);
+
+  const [parkedList, setParkedList] = useState<ParkingTransaction[]>([]);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isLoadingParked, setIsLoadingParked] = useState<boolean>(true);
+
+  // Selected vehicle for exit & payment
+  const [selectedExitTx, setSelectedExitTx] = useState<ParkingTransaction | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [vipReason, setVipReason] = useState<string>('');
+  const [isSubmittingExit, setIsSubmittingExit] = useState<boolean>(false);
+
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadFromOfflineCache = useCallback(async (query?: string): Promise<void> => {
+    const cachedVehicles = await offlineDb.cached_vehicles
+      .filter((v) => v.is_active === 1)
+      .sortBy('shortcut_key');
+    setVehicles(cachedVehicles);
+    setSelectedVehicleId((prev) => {
+      if (prev && cachedVehicles.some((v) => v.id === prev)) return prev;
+      return cachedVehicles[1]?.id ?? cachedVehicles[0]?.id ?? null;
+    });
+
+    let parked = await offlineDb.local_parked.orderBy('entry_time').reverse().toArray();
+    if (query && query.trim().length > 0) {
+      const upper = query.trim().toUpperCase();
+      parked = parked.filter(
+        (tx) =>
+          tx.ticket_number.toUpperCase().includes(upper) ||
+          tx.plate_number.toUpperCase().includes(upper)
+      );
+    }
+    setParkedList(parked);
+    setSelectedExitTx((prev) => {
+      if (prev && parked.some((tx) => tx.id === prev.id)) return prev;
+      return parked[0] ?? null;
+    });
+  }, []);
+
+  const loadInitialData = useCallback(async () => {
+    setIsLoadingParked(true);
+    try {
+      if (!navigator.onLine) {
+        await loadFromOfflineCache();
+        return;
+      }
+
+      const [vehiclesRes, activeRes] = await Promise.all([
+        api.vehicles.list(),
+        api.parking.active(),
+      ]);
+      const activeVehicles = vehiclesRes.vehicles.filter((v) => v.is_active === 1);
+      await offlineDb.cached_vehicles.clear();
+      await offlineDb.cached_vehicles.bulkPut(vehiclesRes.vehicles);
+      await offlineDb.local_parked.clear();
+      await offlineDb.local_parked.bulkPut(activeRes.transactions);
+
+      setVehicles(activeVehicles);
+      setSelectedVehicleId((prev) => {
+        if (prev && activeVehicles.some((v) => v.id === prev)) return prev;
+        return activeVehicles[1]?.id ?? activeVehicles[0]?.id ?? null;
+      });
+      setParkedList(activeRes.transactions);
+      setSelectedExitTx((prev) => {
+        if (prev && activeRes.transactions.some((tx) => tx.id === prev.id)) return prev;
+        return activeRes.transactions[0] ?? null;
+      });
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        await loadFromOfflineCache();
+      } else {
+        setFeedback({
+          ok: false,
+          text: err.message,
+        });
+      }
+    } finally {
+      setIsLoadingParked(false);
+    }
+  }, [loadFromOfflineCache]);
+
+  useEffect(() => {
+    void loadInitialData();
+  }, [loadInitialData]);
+
+  useEffect(() => {
+    if (lastSyncAt > 0 && isOnline) {
+      void loadInitialData();
+    }
+  }, [lastSyncAt, isOnline, loadInitialData]);
+
+  const handleSearch = useCallback(
+    async (query: string): Promise<void> => {
+      setIsLoadingParked(true);
+      try {
+        if (!navigator.onLine) {
+          await loadFromOfflineCache(query);
+          return;
+        }
+        const res = await api.parking.active(query);
+        setParkedList(res.transactions);
+      } catch (err) {
+        if (!(err instanceof ApiClientError)) {
+          await loadFromOfflineCache(query);
+        } else {
+          setFeedback({
+            ok: false,
+            text: err.message,
+          });
+        }
+      } finally {
+        setIsLoadingParked(false);
+      }
+    },
+    [loadFromOfflineCache]
+  );
+
+  // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') {
+        return;
+      }
+
+      const matchedVehicle = vehicles.find((v) => v.shortcut_key === e.key);
+      if (matchedVehicle) {
+        e.preventDefault();
+        setSelectedVehicleId(matchedVehicle.id);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [vehicles]);
+
+  const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
+    e.preventDefault();
+    setFeedback(null);
+
+    if (!activeShift) {
+      setFeedback({
+        ok: false,
+        text: 'Belum ada shift aktif. Buka shift terlebih dahulu di menu Manajemen Shift.',
+      });
+      return;
+    }
+
+    const cleanPlate = plateNumber.trim().toUpperCase();
+    if (!cleanPlate) {
+      setFeedback({ ok: false, text: 'Masukkan plat nomor kendaraan terlebih dahulu.' });
+      plateInputRef.current?.focus();
+      return;
+    }
+
+    if (!selectedVehicleId) {
+      setFeedback({ ok: false, text: 'Pilih jenis kendaraan terlebih dahulu.' });
+      return;
+    }
+
+    const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId);
+    if (!selectedVehicle) {
+      setFeedback({ ok: false, text: 'Jenis kendaraan tidak ditemukan.' });
+      return;
+    }
+
+    const saveOfflineEntry = async (): Promise<void> => {
+      const txId = crypto.randomUUID();
+      const entryTime = new Date().toISOString();
+      const ticketSuffix = String(Math.floor(1000 + Math.random() * 9000));
+      const ticketNumber = `PK-OFF-${ticketSuffix}`;
+      const billingMonth = entryTime.slice(0, 7);
+
+      const offlineTx: ParkingTransaction = {
+        id: txId,
+        ticket_number: ticketNumber,
+        plate_number: cleanPlate,
+        vehicle_type_id: selectedVehicle.id,
+        vehicle_name: selectedVehicle.name,
+        flat_rate: selectedVehicle.flat_rate,
+        shortcut_key: selectedVehicle.shortcut_key,
+        entry_time: entryTime,
+        exit_time: null,
+        entry_shift_id: activeShift.id,
+        exit_shift_id: null,
+        status: 'PARKED',
+        payment_method: null,
+        amount: selectedVehicle.flat_rate,
+        is_vip: 0,
+        vip_reason: null,
+        billing_month: billingMonth,
+        created_at: entryTime,
+      };
+
+      await offlineDb.local_parked.put(offlineTx);
+      await offlineDb.sync_queue.add({
+        idempotencyKey: `entry:${txId}`,
+        operation: 'PARKING_ENTRY',
+        payload: {
+          id: txId,
+          ticket_number: ticketNumber,
+          plate_number: cleanPlate,
+          vehicle_type_id: selectedVehicle.id,
+          entry_time: entryTime,
+          entry_shift_id: activeShift.id,
+          billing_month: billingMonth,
+        },
+        createdAt: entryTime,
+      });
+      await onQueueChanged();
+
+      setPlateNumber('');
+      setParkedList((prev) => [offlineTx, ...prev]);
+      setSelectedExitTx((prev) => prev ?? offlineTx);
+
+      const printRes = await printParkingTicket(
+        {
+          ticketNumber: offlineTx.ticket_number,
+          plateNumber: offlineTx.plate_number,
+          vehicleName: offlineTx.vehicle_name,
+          entryTimeFormatted: formatTimeWib(offlineTx.entry_time),
+          amount: offlineTx.flat_rate,
+        },
+        loadPrinterConfig()
+      );
+
+      setFeedback({
+        ok: true,
+        text: `Mode Offline: Karcis ${offlineTx.ticket_number} (${offlineTx.plate_number}) masuk antrean sync. ${printRes.message}`,
+      });
+      plateInputRef.current?.focus();
+    };
+
+    setIsSubmittingEntry(true);
+    try {
+      if (!navigator.onLine) {
+        await saveOfflineEntry();
+        return;
+      }
+
+      const { transaction } = await api.parking.entry({
+        plate_number: cleanPlate,
+        vehicle_type_id: selectedVehicle.id,
+      });
+
+      await offlineDb.local_parked.put(transaction);
+      setPlateNumber('');
+      setParkedList((prev) => [transaction, ...prev]);
+      setSelectedExitTx((prev) => prev ?? transaction);
+
+      const printRes = await printParkingTicket(
+        {
+          ticketNumber: transaction.ticket_number,
+          plateNumber: transaction.plate_number,
+          vehicleName: transaction.vehicle_name,
+          entryTimeFormatted: formatTimeWib(transaction.entry_time),
+          amount: transaction.flat_rate,
+        },
+        loadPrinterConfig()
+      );
+
+      setFeedback({
+        ok: true,
+        text: `Karcis ${transaction.ticket_number} (${transaction.plate_number}) tercatat. ${printRes.message}`,
+      });
+      plateInputRef.current?.focus();
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        await saveOfflineEntry();
+      } else {
+        setFeedback({
+          ok: false,
+          text: err.message,
+        });
+      }
+    } finally {
+      setIsSubmittingEntry(false);
+    }
+  };
+
+  const handleCompletePayment = async (): Promise<void> => {
+    if (!selectedExitTx) return;
+    setFeedback(null);
+
+    if (!activeShift) {
+      setFeedback({
+        ok: false,
+        text: 'Belum ada shift aktif. Buka shift terlebih dahulu sebelum memproses keluar.',
+      });
+      return;
+    }
+
+    if (paymentMethod === 'VIP' && !vipReason) {
+      setFeedback({
+        ok: false,
+        text: 'Alasan Gratis / VIP wajib dipilih (Staf / Warga Lokal / Tamu Undangan).',
+      });
+      return;
+    }
+
+    const saveOfflineExit = async (): Promise<void> => {
+      const exitTime = new Date().toISOString();
+      await offlineDb.local_parked.delete(selectedExitTx.id);
+      await offlineDb.sync_queue.add({
+        idempotencyKey: `exit:${selectedExitTx.id}`,
+        operation: 'PARKING_EXIT',
+        payload: {
+          transaction_id: selectedExitTx.id,
+          exit_time: exitTime,
+          exit_shift_id: activeShift.id,
+          payment_method: paymentMethod,
+          ...(paymentMethod === 'VIP' ? { vip_reason: vipReason } : {}),
+        },
+        createdAt: exitTime,
+      });
+      await onQueueChanged();
+
+      const remaining = parkedList.filter((item) => item.id !== selectedExitTx.id);
+      setParkedList(remaining);
+      setSelectedExitTx(remaining[0] ?? null);
+      setVipReason('');
+
+      setFeedback({
+        ok: true,
+        text: `Mode Offline: Pembayaran ${selectedExitTx.ticket_number} (${selectedExitTx.plate_number}) disimpan ke antrean sync.`,
+      });
+    };
+
+    setIsSubmittingExit(true);
+    try {
+      if (!navigator.onLine) {
+        await saveOfflineExit();
+        return;
+      }
+
+      const res = await api.parking.exit({
+        transaction_id: selectedExitTx.id,
+        payment_method: paymentMethod,
+        ...(paymentMethod === 'VIP' ? { vip_reason: vipReason } : {}),
+      });
+
+      await offlineDb.local_parked.delete(selectedExitTx.id);
+
+      if (res.activeShift) {
+        onActiveShiftChange(res.activeShift);
+      }
+
+      const remaining = parkedList.filter((item) => item.id !== selectedExitTx.id);
+      setParkedList(remaining);
+      setSelectedExitTx(remaining[0] ?? null);
+      setVipReason('');
+
+      setFeedback({
+        ok: true,
+        text: `Pembayaran ${res.transaction.ticket_number} (${res.transaction.plate_number}) selesai — ${
+          res.transaction.payment_method === 'VIP'
+            ? `Gratis / VIP (${res.transaction.vip_reason ?? '-'})`
+            : formatRupiah(res.transaction.amount)
+        }.`,
+      });
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        await saveOfflineExit();
+      } else {
+        setFeedback({
+          ok: false,
+          text: err.message,
+        });
+      }
+    } finally {
+      setIsSubmittingExit(false);
+    }
+  };
+
+  const computedTotal = selectedExitTx
+    ? paymentMethod === 'VIP'
+      ? 0
+      : selectedExitTx.flat_rate
+    : 0;
+
+  return (
+    <div className="space-y-5">
+      {!activeShift && (
+        <div className="p-4 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 text-sm font-semibold">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-[#D97706]" />
+            <span>
+              Belum ada shift aktif (OPEN). Petugas wajib membuka shift sebelum mencetak karcis
+              masuk atau memproses pembayaran keluar.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onGoToShifts}
+            className="min-h-[44px] px-4 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white text-sm font-semibold transition-colors"
+          >
+            Buka Shift Sekarang
+          </button>
+        </div>
+      )}
+
+      {feedback && (
+        <div
+          role="status"
+          className={`p-3.5 rounded-lg border text-sm font-semibold flex items-center gap-2.5 ${
+            feedback.ok
+              ? 'border-[#16A34A]/40 bg-[#DCFCE7] text-[#14532D]'
+              : 'border-[#DC2626]/40 bg-[#FEF2F2] text-[#991B1B]'
+          }`}
+        >
+          {feedback.ok ? (
+            <CheckCircle2 className="w-5 h-5 shrink-0 text-[#16A34A]" />
+          ) : (
+            <AlertTriangle className="w-5 h-5 shrink-0 text-[#DC2626]" />
+          )}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {/* Split View 2 Kolom (45% Kiri / 55% Kanan) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* PANEL KIRI (45% -> 5 cols): Kendaraan Masuk (Entry) */}
+        <section className="lg:col-span-5 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Ticket className="w-5 h-5 text-[#2563EB]" />
+              <h2 className="font-headline text-base font-bold text-[#0F172A]">
+                Kendaraan Masuk (Entry)
+              </h2>
+            </div>
+            <span className="text-xs font-medium text-[#475569]">Tarif Flat Wisata</span>
+          </div>
+
+          <form className="p-6 space-y-5" onSubmit={(e) => void handleEntrySubmit(e)}>
+            <div>
+              <label
+                htmlFor="entry-plate-input"
+                className="block text-sm font-semibold text-[#0F172A] mb-2"
+              >
+                Plat Nomor Kendaraan
+              </label>
+              <input
+                ref={plateInputRef}
+                id="entry-plate-input"
+                type="text"
+                autoFocus
+                value={plateNumber}
+                onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
+                placeholder="B 1234 XYZ"
+                className="w-full min-h-[60px] px-4 rounded-lg border-2 border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular text-2xl font-extrabold uppercase tracking-wider text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-semibold text-[#0F172A]">Pilih Jenis Kendaraan</span>
+                <span className="text-xs text-[#475569]">Tekan shortcut [1–4]</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {vehicles.slice(0, 4).map((vehicle) => {
+                  const isSelected = selectedVehicleId === vehicle.id;
+                  return (
+                    <button
+                      key={vehicle.id}
+                      type="button"
+                      onClick={() => setSelectedVehicleId(vehicle.id)}
+                      className={`relative min-h-[88px] p-4 rounded-lg text-left transition-all flex flex-col justify-between ${
+                        isSelected
+                          ? 'border-2 border-[#2563EB] bg-[#EFF6FF]'
+                          : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-2.5 right-2.5 inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded font-mono-tabular text-xs font-bold border ${
+                          isSelected
+                            ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                            : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                        }`}
+                      >
+                        [{vehicle.shortcut_key}]
+                      </span>
+
+                      <span className="text-sm font-bold text-[#0F172A] pr-8">
+                        {vehicle.name}
+                      </span>
+                      <span className="font-mono-tabular text-base font-extrabold text-[#2563EB] mt-1">
+                        {formatRupiah(vehicle.flat_rate)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmittingEntry || !activeShift}
+              className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <Printer className="w-5 h-5" />
+              <span>
+                {isSubmittingEntry ? 'Mencetak Karcis...' : 'Cetak Karcis Masuk [Enter]'}
+              </span>
+            </button>
+          </form>
+        </section>
+
+        {/* PANEL KANAN (55% -> 7 cols): Kendaraan Keluar & Pembayaran (Exit) */}
+        <section className="lg:col-span-7 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex flex-col">
+          <div className="px-6 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-headline text-base font-bold text-[#0F172A]">
+              Kendaraan Keluar &amp; Pembayaran (Exit)
+            </h2>
+            <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1E3A8A] font-mono-tabular text-xs font-bold">
+              {parkedList.length} SEDANG PARKIR
+            </span>
+          </div>
+
+          <div className="p-6 space-y-5">
+            {/* Search Bar [F2] */}
+            <div className="relative">
+              <Search className="w-5 h-5 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                id="searchExitInput"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  void handleSearch(val);
+                }}
+                placeholder="Cari Nomor Karcis atau Plat Nomor... [F2]"
+                className="w-full min-h-[48px] pl-11 pr-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+              />
+            </div>
+
+            {/* Tabel Kendaraan Sedang Parkir */}
+            <div className="border border-[#E2E8F0] rounded-lg overflow-hidden">
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                    <tr>
+                      <th className="py-3 px-4">No. Karcis</th>
+                      <th className="py-3 px-4">Plat Nomor</th>
+                      <th className="py-3 px-4">Jenis</th>
+                      <th className="py-3 px-4">Jam Masuk</th>
+                      <th className="py-3 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] text-sm">
+                    {isLoadingParked ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 px-4 text-center text-[#475569]">
+                          Memuat kendaraan sedang parkir...
+                        </td>
+                      </tr>
+                    ) : parkedList.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 px-4 text-center text-[#475569]">
+                          Tidak ada kendaraan berstatus SEDANG PARKIR.
+                        </td>
+                      </tr>
+                    ) : (
+                      parkedList.map((tx) => {
+                        const isPicked = selectedExitTx?.id === tx.id;
+                        return (
+                          <tr
+                            key={tx.id}
+                            className={
+                              isPicked ? 'bg-[#EFF6FF]/70' : 'hover:bg-[#F8FAFC] transition-colors'
+                            }
+                          >
+                            <td className="py-2.5 px-4 font-mono-tabular font-semibold text-[#0F172A]">
+                              {tx.ticket_number}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono-tabular font-bold text-[#0F172A]">
+                              {tx.plate_number}
+                            </td>
+                            <td className="py-2.5 px-4 text-[#475569]">{tx.vehicle_name}</td>
+                            <td className="py-2.5 px-4 font-mono-tabular text-xs text-[#475569]">
+                              {formatTimeWib(tx.entry_time)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedExitTx(tx)}
+                                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                                  isPicked
+                                    ? 'bg-[#2563EB] text-white'
+                                    : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A]'
+                                }`}
+                              >
+                                {isPicked ? 'Dipilih' : 'Proses Keluar'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Card Detail Pembayaran */}
+            <div className="p-5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] space-y-4">
+              {selectedExitTx ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
+                    <div>
+                      <p className="text-xs font-semibold text-[#475569]">
+                        Detail Pembayaran • {selectedExitTx.ticket_number}
+                      </p>
+                      <div className="flex items-center gap-3 mt-1">
+                        <span className="font-mono-tabular text-xl font-extrabold text-[#0F172A]">
+                          {selectedExitTx.plate_number}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-semibold text-[#475569]">
+                          {selectedExitTx.vehicle_name}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="text-xs font-semibold text-[#475569]">Total Tagihan</p>
+                      <p className="font-mono-tabular text-2xl font-extrabold text-[#0F172A]">
+                        {formatRupiah(computedTotal)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 3 Tombol Metode Bayar */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('CASH')}
+                      className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+                        paymentMethod === 'CASH'
+                          ? 'bg-[#16A34A] text-white border-2 border-[#16A34A]'
+                          : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#DCFCE7]/40'
+                      }`}
+                    >
+                      <Banknote className="w-4 h-4" />
+                      <span>Tunai</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('QRIS')}
+                      className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+                        paymentMethod === 'QRIS'
+                          ? 'bg-[#2563EB] text-white border-2 border-[#2563EB]'
+                          : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#EFF6FF]'
+                      }`}
+                    >
+                      <QrCode className="w-4 h-4" />
+                      <span>QRIS Statis</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('VIP')}
+                      className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+                        paymentMethod === 'VIP'
+                          ? 'bg-[#7C3AED] text-white border-2 border-[#7C3AED]'
+                          : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#F3E8FF]/60'
+                      }`}
+                    >
+                      <Crown className="w-4 h-4" />
+                      <span>Gratis / VIP</span>
+                    </button>
+                  </div>
+
+                  {/* Dropdown Alasan Wajib Gratis / VIP */}
+                  {paymentMethod === 'VIP' && (
+                    <div>
+                      <label
+                        htmlFor="vip-reason-select"
+                        className="block text-xs font-semibold text-[#5B21B6] mb-1.5"
+                      >
+                        Alasan Gratis / VIP (Wajib Dipilih)
+                      </label>
+                      <select
+                        id="vip-reason-select"
+                        value={vipReason}
+                        onChange={(e) => setVipReason(e.target.value)}
+                        className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#7C3AED]/50 bg-[#FFFFFF] text-sm font-semibold text-[#0F172A] focus:outline-none focus:border-[#7C3AED]"
+                      >
+                        <option value="">-- Pilih Alasan --</option>
+                        {VIP_REASONS.map((reason) => (
+                          <option key={reason} value={reason}>
+                            {reason}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isSubmittingExit || !activeShift}
+                    onClick={() => void handleCompletePayment()}
+                    className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span>
+                      {isSubmittingExit ? 'Menyimpan...' : 'Selesaikan Pembayaran'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <div className="py-4 text-center text-sm text-[#475569]">
+                  Pilih salah satu kendaraan dari tabel <span className="font-semibold">SEDANG PARKIR</span>{' '}
+                  untuk memproses pembayaran keluar.
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

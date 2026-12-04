@@ -1,0 +1,52 @@
+import React, { useState } from 'react';
+import type { UserRole } from '../types/domain';
+import { PrinterConfigTab } from '../components/settings/PrinterConfigTab';
+import { UsersTab } from '../components/settings/UsersTab';
+import { VehicleRatesTab } from '../components/settings/VehicleRatesTab';
+
+type SettingsTab = 'vehicles' | 'users' | 'printer';
+
+interface SettingsPageProps {
+  userRole: UserRole;
+}
+
+const TABS: readonly { id: SettingsTab; label: string }[] = [
+  { id: 'vehicles', label: 'Master Tarif Kendaraan' },
+  { id: 'users', label: 'Manajemen Pengguna' },
+  { id: 'printer', label: 'Konfigurasi Printer Thermal' },
+];
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({ userRole }) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('vehicles');
+
+  return (
+    <div className="max-w-6xl space-y-6">
+      {/* 3 Tab Navigasi Horizontal sesuai desain Stitch */}
+      <div className="border-b border-[#E2E8F0] bg-[#FFFFFF] px-4 rounded-t-lg border-x border-t">
+        <nav className="flex gap-2 overflow-x-auto" aria-label="Tab Pengaturan Sistem">
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[48px] px-4 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                  isActive
+                    ? 'border-[#2563EB] text-[#2563EB]'
+                    : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {activeTab === 'vehicles' && <VehicleRatesTab userRole={userRole} />}
+      {activeTab === 'users' && <UsersTab currentUserRole={userRole} />}
+      {activeTab === 'printer' && <PrinterConfigTab />}
+    </div>
+  );
+};
