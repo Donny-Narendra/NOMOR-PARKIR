@@ -12,6 +12,10 @@ interface RollupAggregateRow {
   total_vip_count: number | null;
 }
 
+interface SummaryCountRow {
+  summary_rows: number | null;
+}
+
 export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const auth = await requireRoles(context, ['ADMIN']);
   if (!auth.ok) {
@@ -29,6 +33,15 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     typeof body.billing_month === 'string' ? body.billing_month.trim() : '';
   if (!/^\d{4}-\d{2}$/.test(billingMonth)) {
     return errorResponse('Format billing_month harus YYYY-MM.', 400);
+  }
+
+  const purgeTransactions = body.purge_transactions === true;
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  if (purgeTransactions && billingMonth >= currentMonth) {
+    return errorResponse(
+      'Penghapusan transaksi lama hanya diperbolehkan untuk bulan sebelum bulan berjalan.',
+      400
+    );
   }
 
   const aggregates = await context.env.DB.prepare(
@@ -97,11 +110,31 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     await context.env.DB.batch(statements);
   }
 
+  let purgedTransactions = 0;
+  if (purgeTransactions) {
+    // Only purge old non-parked transaction details after verifying monthly_summaries rows exist
+    const confirmRow = await context.env.DB.prepare(
+      'SELECT COUNT(*) AS summary_rows FROM monthly_summaries WHERE billing_month = ?'
+    )
+      .bind(billingMonth)
+      .first<SummaryCountRow>();
+
+    if ((confirmRow?.summary_rows ?? 0) > 0) {
+      const deleteResult = await context.env.DB.prepare(
+        "DELETE FROM parking_transactions WHERE billing_month = ? AND status != 'PARKED'"
+      )
+        .bind(billingMonth)
+        .run();
+      purgedTransactions = deleteResult.meta.changes ?? 0;
+    }
+  }
+
   const responseBody: RollupResponse = {
     billing_month: billingMonth,
     upserted_rows: aggregates.results.length,
     total_vehicles: totalVehicles,
     total_revenue: totalRevenue,
+    purged_transactions: purgedTransactions,
     closed_at: closedAt,
   };
 

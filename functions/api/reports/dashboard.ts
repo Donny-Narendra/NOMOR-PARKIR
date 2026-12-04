@@ -15,7 +15,7 @@ interface SummaryMonthRow {
   total_vehicles: number | null;
 }
 
-interface CurrentMonthKpiRow {
+interface MonthKpiRow {
   cash_total: number | null;
   qris_total: number | null;
   vehicle_count: number | null;
@@ -45,12 +45,16 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
 
   const url = new URL(context.request.url);
   const rawMonth = url.searchParams.get('month')?.trim() ?? '';
-  const defaultMonth = new Date().toISOString().slice(0, 7);
-  const billingMonth = rawMonth || defaultMonth;
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const billingMonth = rawMonth || currentMonth;
 
   if (!/^\d{4}-\d{2}$/.test(billingMonth)) {
     return errorResponse('Format bulan harus YYYY-MM.', 400);
   }
+
+  const reportYear = billingMonth.slice(0, 4);
+  const currentYear = currentMonth.slice(0, 4);
+  const isHistoricalMonth = billingMonth < currentMonth;
 
   const q = url.searchParams.get('q')?.trim() ?? '';
   const rawVehicleId = url.searchParams.get('vehicle_type_id')?.trim() ?? '';
@@ -63,8 +67,8 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
   );
   const offset = (page - 1) * pageSize;
 
-  // 1. Filtered & paginated query clauses for billingMonth
-  const whereClauses: string[] = ["pt.billing_month = ? AND pt.status != 'CANCELLED'"];
+  // 1. Filtered & paginated query clauses strictly for COMPLETED rows in selected billingMonth
+  const whereClauses: string[] = ["pt.billing_month = ? AND pt.status = 'COMPLETED'"];
   const bindings: (string | number)[] = [billingMonth];
 
   if (q.length > 0) {
@@ -88,41 +92,79 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
 
   const whereSql = whereClauses.join(' AND ');
 
+  // 2. Historical months strictly read from monthly_summaries (< currentMonth prevents double counting)
   const summariesStmt = context.env.DB.prepare(
     `SELECT
        billing_month,
        COALESCE(SUM(total_cash_amount + total_qris_amount), 0) AS total_revenue,
        COALESCE(SUM(total_vehicles), 0) AS total_vehicles
      FROM monthly_summaries
-     WHERE billing_month != ?
+     WHERE billing_month < ?
      GROUP BY billing_month
      ORDER BY billing_month ASC`
-  ).bind(billingMonth);
+  ).bind(currentMonth);
 
-  const liveKpiStmt = context.env.DB.prepare(
+  // 3. Live current month KPI strictly from COMPLETED rows in parking_transactions
+  const liveCurrentKpiStmt = context.env.DB.prepare(
     `SELECT
-       COALESCE(SUM(CASE WHEN status = 'COMPLETED' AND payment_method = 'CASH' THEN amount ELSE 0 END), 0) AS cash_total,
-       COALESCE(SUM(CASE WHEN status = 'COMPLETED' AND payment_method = 'QRIS' THEN amount ELSE 0 END), 0) AS qris_total,
+       COALESCE(SUM(CASE WHEN payment_method = 'CASH' THEN amount ELSE 0 END), 0) AS cash_total,
+       COALESCE(SUM(CASE WHEN payment_method = 'QRIS' THEN amount ELSE 0 END), 0) AS qris_total,
        COUNT(*) AS vehicle_count,
        COALESCE(SUM(CASE WHEN payment_method = 'VIP' OR is_vip = 1 THEN 1 ELSE 0 END), 0) AS vip_count
      FROM parking_transactions
-     WHERE billing_month = ? AND status != 'CANCELLED'`
-  ).bind(billingMonth);
+     WHERE billing_month = ? AND status = 'COMPLETED'`
+  ).bind(currentMonth);
 
-  const breakdownStmt = context.env.DB.prepare(
-    `SELECT
-       vt.id AS vehicle_type_id,
-       vt.name AS vehicle_name,
-       COUNT(pt.id) AS unit_count,
-       COALESCE(SUM(CASE WHEN pt.status = 'COMPLETED' THEN pt.amount ELSE 0 END), 0) AS total_revenue
-     FROM vehicle_types vt
-     LEFT JOIN parking_transactions pt
-       ON pt.vehicle_type_id = vt.id
-       AND pt.billing_month = ?
-       AND pt.status != 'CANCELLED'
-     GROUP BY vt.id, vt.name
-     ORDER BY vt.shortcut_key ASC, vt.id ASC`
-  ).bind(billingMonth);
+  // 4. Selected month KPI (from monthly_summaries if historical, else COMPLETED parking_transactions)
+  const selectedMonthKpiStmt = isHistoricalMonth
+    ? context.env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(total_cash_amount), 0) AS cash_total,
+           COALESCE(SUM(total_qris_amount), 0) AS qris_total,
+           COALESCE(SUM(total_vehicles), 0) AS vehicle_count,
+           COALESCE(SUM(total_vip_count), 0) AS vip_count
+         FROM monthly_summaries
+         WHERE billing_month = ?`
+      ).bind(billingMonth)
+    : context.env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN payment_method = 'CASH' THEN amount ELSE 0 END), 0) AS cash_total,
+           COALESCE(SUM(CASE WHEN payment_method = 'QRIS' THEN amount ELSE 0 END), 0) AS qris_total,
+           COUNT(*) AS vehicle_count,
+           COALESCE(SUM(CASE WHEN payment_method = 'VIP' OR is_vip = 1 THEN 1 ELSE 0 END), 0) AS vip_count
+         FROM parking_transactions
+         WHERE billing_month = ? AND status = 'COMPLETED'`
+      ).bind(billingMonth);
+
+  // 5. Vehicle breakdown for selected month (monthly_summaries for historical, parking_transactions COMPLETED for live)
+  const breakdownStmt = isHistoricalMonth
+    ? context.env.DB.prepare(
+        `SELECT
+           vt.id AS vehicle_type_id,
+           vt.name AS vehicle_name,
+           COALESCE(SUM(ms.total_vehicles), 0) AS unit_count,
+           COALESCE(SUM(ms.total_cash_amount + ms.total_qris_amount), 0) AS total_revenue
+         FROM vehicle_types vt
+         LEFT JOIN monthly_summaries ms
+           ON ms.vehicle_type_id = vt.id
+           AND ms.billing_month = ?
+         GROUP BY vt.id, vt.name
+         ORDER BY vt.shortcut_key ASC, vt.id ASC`
+      ).bind(billingMonth)
+    : context.env.DB.prepare(
+        `SELECT
+           vt.id AS vehicle_type_id,
+           vt.name AS vehicle_name,
+           COUNT(pt.id) AS unit_count,
+           COALESCE(SUM(pt.amount), 0) AS total_revenue
+         FROM vehicle_types vt
+         LEFT JOIN parking_transactions pt
+           ON pt.vehicle_type_id = vt.id
+           AND pt.billing_month = ?
+           AND pt.status = 'COMPLETED'
+         GROUP BY vt.id, vt.name
+         ORDER BY vt.shortcut_key ASC, vt.id ASC`
+      ).bind(billingMonth);
 
   const countStmt = context.env.DB.prepare(
     `SELECT COUNT(*) AS total FROM parking_transactions pt WHERE ${whereSql}`
@@ -161,42 +203,70 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
 
   const [
     summariesResult,
-    liveKpiResult,
+    liveCurrentKpiResult,
+    selectedKpiResult,
     breakdownResult,
     countResult,
     txResult,
     vehiclesResult,
   ] = (await context.env.DB.batch([
     summariesStmt,
-    liveKpiStmt,
+    liveCurrentKpiStmt,
+    selectedMonthKpiStmt,
     breakdownStmt,
     countStmt,
     txStmt,
     vehiclesStmt,
   ])) as [
     D1Result<SummaryMonthRow>,
-    D1Result<CurrentMonthKpiRow>,
+    D1Result<MonthKpiRow>,
+    D1Result<MonthKpiRow>,
     D1Result<VehicleBreakdownRow>,
     D1Result<CountRow>,
     D1Result<ParkingTransaction>,
     D1Result<VehicleType>,
   ];
 
-  const liveKpiRow = liveKpiResult.results[0];
+  const liveCurrentRow = liveCurrentKpiResult.results[0];
+  const selectedKpiRow = selectedKpiResult.results[0];
   const countRow = countResult.results[0];
 
+  const liveCurrentRevenue =
+    (liveCurrentRow?.cash_total ?? 0) + (liveCurrentRow?.qris_total ?? 0);
+  const liveCurrentVehicles = liveCurrentRow?.vehicle_count ?? 0;
+
+  // Cumulative = SUM(monthly_summaries < currentMonth) + SUM(parking_transactions for currentMonth COMPLETED)
   const historicalRevenue = summariesResult.results.reduce(
     (sum, row) => sum + (row.total_revenue ?? 0),
     0
   );
+  const cumulativeRevenue = historicalRevenue + liveCurrentRevenue;
 
-  const currentMonthCash = liveKpiRow?.cash_total ?? 0;
-  const currentMonthQris = liveKpiRow?.qris_total ?? 0;
-  const currentMonthRevenue = currentMonthCash + currentMonthQris;
-  const currentMonthVehicles = liveKpiRow?.vehicle_count ?? 0;
-  const currentMonthVipCount = liveKpiRow?.vip_count ?? 0;
+  // Yearly (reportYear) = SUM(monthly_summaries LIKE 'YYYY-%' < currentMonth) + liveCurrent (if reportYear === currentYear)
+  const yearPrefix = `${reportYear}-`;
+  const yearlySummaryRows = summariesResult.results.filter((row) =>
+    row.billing_month.startsWith(yearPrefix)
+  );
+  const yearlySummaryRevenue = yearlySummaryRows.reduce(
+    (sum, row) => sum + (row.total_revenue ?? 0),
+    0
+  );
+  const yearlySummaryVehicles = yearlySummaryRows.reduce(
+    (sum, row) => sum + (row.total_vehicles ?? 0),
+    0
+  );
+  const yearlyRevenue =
+    yearlySummaryRevenue + (reportYear === currentYear ? liveCurrentRevenue : 0);
+  const yearlyVehicles =
+    yearlySummaryVehicles + (reportYear === currentYear ? liveCurrentVehicles : 0);
 
-  // 3. Monthly Trend combining summaries + current live month
+  const selectedMonthCash = selectedKpiRow?.cash_total ?? 0;
+  const selectedMonthQris = selectedKpiRow?.qris_total ?? 0;
+  const selectedMonthRevenue = selectedMonthCash + selectedMonthQris;
+  const selectedMonthVehicles = selectedKpiRow?.vehicle_count ?? 0;
+  const selectedMonthVipCount = selectedKpiRow?.vip_count ?? 0;
+
+  // Monthly Trend combining historical summaries (< currentMonth) + live currentMonth
   const monthlyTrend: MonthlyTrendItem[] = [
     ...summariesResult.results.map((row) => ({
       billing_month: row.billing_month,
@@ -205,14 +275,13 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
       source: 'summary' as const,
     })),
     {
-      billing_month: billingMonth,
-      total_revenue: currentMonthRevenue,
-      total_vehicles: currentMonthVehicles,
+      billing_month: currentMonth,
+      total_revenue: liveCurrentRevenue,
+      total_vehicles: liveCurrentVehicles,
       source: 'live',
     },
   ];
 
-  // 4. Vehicle Breakdown for current billingMonth
   const vehicleBreakdown: VehicleBreakdownItem[] = breakdownResult.results.map((row) => ({
     vehicle_type_id: row.vehicle_type_id,
     vehicle_name: row.vehicle_name,
@@ -222,13 +291,17 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
 
   const responseBody: DashboardReportResponse = {
     billingMonth,
+    currentMonth,
+    reportYear,
     kpis: {
-      cumulativeRevenue: historicalRevenue + currentMonthRevenue,
-      currentMonthRevenue,
-      currentMonthCash,
-      currentMonthQris,
-      currentMonthVehicles,
-      currentMonthVipCount,
+      cumulativeRevenue,
+      yearlyRevenue,
+      yearlyVehicles,
+      currentMonthRevenue: selectedMonthRevenue,
+      currentMonthCash: selectedMonthCash,
+      currentMonthQris: selectedMonthQris,
+      currentMonthVehicles: selectedMonthVehicles,
+      currentMonthVipCount: selectedMonthVipCount,
     },
     monthlyTrend,
     vehicleBreakdown,

@@ -85,7 +85,62 @@ export function exportTransactionsToCsv(
   triggerDownload(blob, `nomor-parkir-laporan-${billingMonth}.csv`);
 }
 
+export function exportAnnualSummaryToCsv(report: DashboardReportResponse): void {
+  const yearPrefix = `${report.reportYear}-`;
+  const yearlyRows = report.monthlyTrend.filter((item) => item.billing_month.startsWith(yearPrefix));
+  const headers = ['Bulan', 'Sumber Data', 'Total Kendaraan', 'Total Pendapatan (Rp)'];
+
+  const rows = yearlyRows.map((item) =>
+    [
+      item.billing_month,
+      item.source === 'summary' ? 'monthly_summaries' : 'parking_transactions (bulan berjalan)',
+      String(item.total_vehicles),
+      String(item.total_revenue),
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  rows.push(
+    [
+      `TOTAL TAHUN ${report.reportYear}`,
+      'Rollup + Bulan Berjalan',
+      String(report.kpis.yearlyVehicles),
+      String(report.kpis.yearlyRevenue),
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+  rows.push(
+    [
+      'TOTAL KUMULATIF',
+      'Seluruh monthly_summaries + Bulan Berjalan',
+      '-',
+      String(report.kpis.cumulativeRevenue),
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  const csvContent = `\uFEFF${[headers.map(escapeCsvCell).join(','), ...rows].join('\r\n')}`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, `nomor-parkir-tahunan-${report.reportYear}.csv`);
+}
+
 export function exportTransactionsToExcel(report: DashboardReportResponse): void {
+  const yearPrefix = `${report.reportYear}-`;
+  const trendRowsHtml = report.monthlyTrend
+    .filter((item) => item.billing_month.startsWith(yearPrefix))
+    .map(
+      (item) => `<tr>
+        <td>${escapeHtml(item.billing_month)}</td>
+        <td>${escapeHtml(item.source === 'summary' ? 'monthly_summaries' : 'Bulan Berjalan (Live)')}</td>
+        <td>${item.total_vehicles}</td>
+        <td>${item.total_revenue}</td>
+      </tr>`
+    )
+    .join('');
+
   const rowsHtml = report.transactions.items
     .map(
       (tx) => `<tr>
@@ -108,11 +163,26 @@ export function exportTransactionsToExcel(report: DashboardReportResponse): void
   <h3>NOMOR-PARKIR — Laporan Parkir (${escapeHtml(report.billingMonth)})</h3>
   <table border="1" cellspacing="0" cellpadding="4">
     <tr><th>Total Pendapatan Kumulatif</th><td>${report.kpis.cumulativeRevenue}</td></tr>
-    <tr><th>Pendapatan Bulan Ini</th><td>${report.kpis.currentMonthRevenue}</td></tr>
+    <tr><th>Total Pendapatan Tahun ${escapeHtml(report.reportYear)}</th><td>${report.kpis.yearlyRevenue}</td></tr>
+    <tr><th>Total Kendaraan Tahun ${escapeHtml(report.reportYear)}</th><td>${report.kpis.yearlyVehicles}</td></tr>
+    <tr><th>Pendapatan Bulan ${escapeHtml(report.billingMonth)}</th><td>${report.kpis.currentMonthRevenue}</td></tr>
     <tr><th>Tunai Bulan Ini</th><td>${report.kpis.currentMonthCash}</td></tr>
     <tr><th>QRIS Bulan Ini</th><td>${report.kpis.currentMonthQris}</td></tr>
     <tr><th>Total Kendaraan Bulan Ini</th><td>${report.kpis.currentMonthVehicles}</td></tr>
     <tr><th>Karcis Gratis / VIP</th><td>${report.kpis.currentMonthVipCount}</td></tr>
+  </table>
+  <br />
+  <h4>Ringkasan Bulanan Tahun ${escapeHtml(report.reportYear)} (monthly_summaries + Bulan Berjalan)</h4>
+  <table border="1" cellspacing="0" cellpadding="4">
+    <thead>
+      <tr>
+        <th>Bulan</th>
+        <th>Sumber Data</th>
+        <th>Total Unit</th>
+        <th>Total Pendapatan (Rp)</th>
+      </tr>
+    </thead>
+    <tbody>${trendRowsHtml}</tbody>
   </table>
   <br />
   <table border="1" cellspacing="0" cellpadding="4">
@@ -155,6 +225,19 @@ export function exportReportToPdf(report: DashboardReportResponse): void {
     return;
   }
 
+  const yearPrefix = `${report.reportYear}-`;
+  const trendRowsHtml = report.monthlyTrend
+    .filter((item) => item.billing_month.startsWith(yearPrefix))
+    .map(
+      (item) => `<tr>
+        <td>${escapeHtml(item.billing_month)}</td>
+        <td>${escapeHtml(item.source === 'summary' ? 'monthly_summaries' : 'Bulan Berjalan (Live)')}</td>
+        <td style="text-align:right;font-family:monospace;">${item.total_vehicles} Unit</td>
+        <td style="text-align:right;font-family:monospace;">${escapeHtml(formatRupiah(item.total_revenue))}</td>
+      </tr>`
+    )
+    .join('');
+
   const rowsHtml = report.transactions.items
     .map(
       (tx) => `<tr>
@@ -194,10 +277,23 @@ export function exportReportToPdf(report: DashboardReportResponse): void {
   <div class="sub">Dicetak pada ${escapeHtml(new Date().toLocaleString('id-ID'))} WIB</div>
   <div class="kpi-grid">
     <div class="kpi"><div class="kpi-label">Pendapatan Kumulatif</div><div class="kpi-val">${escapeHtml(formatRupiah(report.kpis.cumulativeRevenue))}</div></div>
-    <div class="kpi"><div class="kpi-label">Pendapatan Bulan Ini</div><div class="kpi-val">${escapeHtml(formatRupiah(report.kpis.currentMonthRevenue))}</div></div>
-    <div class="kpi"><div class="kpi-label">Total Kendaraan</div><div class="kpi-val">${report.kpis.currentMonthVehicles} Unit</div></div>
-    <div class="kpi"><div class="kpi-label">Karcis Gratis / VIP</div><div class="kpi-val">${report.kpis.currentMonthVipCount} Karcis</div></div>
+    <div class="kpi"><div class="kpi-label">Pendapatan Tahun ${escapeHtml(report.reportYear)}</div><div class="kpi-val">${escapeHtml(formatRupiah(report.kpis.yearlyRevenue))}</div></div>
+    <div class="kpi"><div class="kpi-label">Pendapatan Bulan ${escapeHtml(report.billingMonth)}</div><div class="kpi-val">${escapeHtml(formatRupiah(report.kpis.currentMonthRevenue))}</div></div>
+    <div class="kpi"><div class="kpi-label">Kendaraan / VIP Bulan Ini</div><div class="kpi-val">${report.kpis.currentMonthVehicles} Unit / ${report.kpis.currentMonthVipCount} VIP</div></div>
   </div>
+  <h3 style="margin:0 0 6px 0;font-size:13px;">Ringkasan Bulanan Tahun ${escapeHtml(report.reportYear)} (monthly_summaries + Bulan Berjalan)</h3>
+  <table style="margin-bottom:14px;">
+    <thead>
+      <tr>
+        <th>Bulan</th>
+        <th>Sumber Data</th>
+        <th style="text-align:right;">Total Unit</th>
+        <th style="text-align:right;">Pendapatan</th>
+      </tr>
+    </thead>
+    <tbody>${trendRowsHtml}</tbody>
+  </table>
+  <h3 style="margin:0 0 6px 0;font-size:13px;">Rincian Transaksi Bulan ${escapeHtml(report.billingMonth)}</h3>
   <table>
     <thead>
       <tr>

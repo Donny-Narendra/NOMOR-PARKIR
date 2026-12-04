@@ -192,6 +192,8 @@ export interface SyncBatchResponse {
 
 export interface DashboardKpis {
   cumulativeRevenue: number;
+  yearlyRevenue: number;
+  yearlyVehicles: number;
   currentMonthRevenue: number;
   currentMonthCash: number;
   currentMonthQris: number;
@@ -222,6 +224,8 @@ export interface DashboardTransactionsPage {
 
 export interface DashboardReportResponse {
   billingMonth: string;
+  currentMonth: string;
+  reportYear: string;
   kpis: DashboardKpis;
   monthlyTrend: MonthlyTrendItem[];
   vehicleBreakdown: VehicleBreakdownItem[];
@@ -231,6 +235,7 @@ export interface DashboardReportResponse {
 
 export interface RollupPayload {
   billing_month: string;
+  purge_transactions?: boolean;
 }
 
 export interface RollupResponse {
@@ -238,6 +243,7 @@ export interface RollupResponse {
   upserted_rows: number;
   total_vehicles: number;
   total_revenue: number;
+  purged_transactions: number;
   closed_at: string;
 }
 

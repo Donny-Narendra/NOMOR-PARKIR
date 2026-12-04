@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, ApiClientError } from '../lib/api';
 import {
+  exportAnnualSummaryToCsv,
   exportReportToPdf,
   exportTransactionsToCsv,
   exportTransactionsToExcel,
@@ -101,6 +102,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const [isRollupModalOpen, setIsRollupModalOpen] = useState<boolean>(false);
+  const [purgeOldTransactions, setPurgeOldTransactions] = useState<boolean>(false);
   const [isRunningRollup, setIsRunningRollup] = useState<boolean>(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
 
@@ -144,17 +146,29 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
     tableSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const currentMonthIso = report?.currentMonth ?? new Date().toISOString().slice(0, 7);
+  const isHistoricalSelectedMonth = selectedMonth < currentMonthIso;
+
   const handleConfirmRollup = async (): Promise<void> => {
     setIsRunningRollup(true);
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const res = await api.reports.rollup({ billing_month: selectedMonth });
+      const shouldPurge = isHistoricalSelectedMonth && purgeOldTransactions;
+      const res = await api.reports.rollup({
+        billing_month: selectedMonth,
+        ...(shouldPurge ? { purge_transactions: true } : {}),
+      });
       setIsRollupModalOpen(false);
+      setPurgeOldTransactions(false);
       setSuccessMessage(
         `Tutup Buku Bulanan ${res.billing_month} berhasil: ${res.total_vehicles} unit (${formatRupiah(
           res.total_revenue
-        )}) tersimpan ke monthly_summaries.`
+        )}) tersimpan ke monthly_summaries${
+          res.purged_transactions > 0
+            ? `, dan ${res.purged_transactions} rincian transaksi lama dibersihkan.`
+            : '.'
+        }`
       );
       await loadDashboard();
     } catch (err) {
@@ -234,6 +248,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
                 <button
                   type="button"
                   onClick={() => {
+                    exportAnnualSummaryToCsv(report);
+                    setIsExportMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-2"
+                >
+                  <TrendingUp className="w-4 h-4 text-[#2563EB]" />
+                  <span>Export Tahunan CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     exportTransactionsToExcel(report);
                     setIsExportMenuOpen(false);
                   }}
@@ -269,6 +294,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
             >
               <Download className="w-4 h-4 text-[#475569]" />
               <span>Export CSV</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!report}
+              onClick={() => report && exportAnnualSummaryToCsv(report)}
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <TrendingUp className="w-4 h-4 text-[#2563EB]" />
+              <span>Export Tahunan CSV</span>
             </button>
 
             <button
@@ -335,7 +370,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
           <p className="font-mono-tabular text-2xl font-extrabold text-[#0F172A] mt-2">
             {formatRupiah(report?.kpis.cumulativeRevenue ?? 0)}
           </p>
-          <p className="text-xs text-[#475569] mt-1">Gabungan rangkuman seluruh bulan</p>
+          <p className="text-xs font-mono-tabular text-[#475569] mt-1">
+            Tahun {report?.reportYear ?? selectedMonth.slice(0, 4)}:{' '}
+            {formatRupiah(report?.kpis.yearlyRevenue ?? 0)}
+          </p>
         </div>
 
         <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-5">
@@ -714,6 +752,25 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
                 </span>
                 .
               </p>
+
+              {isHistoricalSelectedMonth && (
+                <label className="p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={purgeOldTransactions}
+                    onChange={(e) => setPurgeOldTransactions(e.target.checked)}
+                    className="mt-0.5 rounded text-[#2563EB] focus:ring-[#2563EB]"
+                  />
+                  <span className="text-xs text-[#475569] leading-relaxed">
+                    Bersihkan rincian transaksi lama bulan{' '}
+                    <span className="font-mono-tabular font-bold text-[#0F172A]">
+                      {selectedMonth}
+                    </span>{' '}
+                    dari <code className="font-mono-tabular">parking_transactions</code> setelah
+                    berhasil masuk ke <code className="font-mono-tabular">monthly_summaries</code>.
+                  </span>
+                </label>
+              )}
 
               <div className="pt-2 flex items-center justify-end gap-3">
                 <button
