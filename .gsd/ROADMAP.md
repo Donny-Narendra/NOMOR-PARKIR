@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 8 Complete
+> **Current Phase**: Phase 8 Verified
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -85,7 +85,7 @@
 - Verifikasi empiris (`npm run typecheck`, `npm run typecheck:functions`, `npm run build`, dan uji `curl` D1 lokal: `403`, `400`, `409`, serta `200` dengan angka `GET /api/reports/dashboard` 100% identik sebelum vs sesudah purge)
 
 ### Phase 8: Admin UI: Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1
-**Status**: ✅ Complete
+**Status**: ✅ Verified
 **Objective**: Menyediakan fitur **Hard Delete** permanen (tanpa soft delete dan tanpa `VACUUM`) bagi `ADMIN` untuk membersihkan rincian transaksi bulan lama yang sudah di-rollup dengan **Auto-Backup Excel (`.xlsx`)** fail-safe di sisi browser sebelum penghapusan, serta menambahkan **Kartu Pemantau Storage Cloudflare D1** di Dashboard Admin untuk memantau pemakaian ruang terhadap batas 500 MB secara real-time.
 **Deliverables**:
 - Cloudflare Pages Function `GET /api/reports/storage-status` (khusus `ADMIN`) mengembalikan ukuran DB aktual (`meta.size_after` + fallback `PRAGMA page_count * PRAGMA page_size`), persentase terhadap 500 MB, serta hitungan baris tabel utama (`total_transactions`, `current_month_transactions`, `purgeable_old_transactions`, `monthly_summaries`, `shifts`)
