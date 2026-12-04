@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 7 Planned
+> **Current Phase**: Phase 7 Complete
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -12,7 +12,7 @@
 - [x] Dashboard Laporan (`monthly_summaries` + transaksi bulan berjalan), Tutup Buku Bulanan (`POST /api/reports/rollup`), Export CSV/Excel/PDF client-side, dan verifikasi build Cloudflare Pages.
 - [x] Responsive UI tanpa horizontal overflow pada Mobile Android (360px–430px), Tablet (768px), dan Desktop (1440px) di seluruh 5 halaman.
 - [x] Cetak instan 1 klik di HP Android untuk printer thermal Bluetooth Classic/SPP & BLE (`58mm`/`80mm`) secara 100% offline via jembatan RawBT (`rawbt:base64,...`) tanpa mengubah D1 API, Dexie.js, maupun mode cetak PC (`webusb`, `bluetooth`, `browser_kiosk`).
-- [ ] Admin UI **Bersihkan Rincian Bulan Lama (Safe D1 Purge)** khusus role `ADMIN` dengan 4 pengaman server-side agar kuota Cloudflare D1 tetap di bawah 500 MB tanpa memengaruhi angka laporan di `monthly_summaries`.
+- [x] Admin UI **Bersihkan Rincian Bulan Lama (Safe D1 Purge)** khusus role `ADMIN` dengan 4 pengaman server-side agar kuota Cloudflare D1 tetap di bawah 500 MB tanpa memengaruhi angka laporan di `monthly_summaries`.
 
 ## Phases
 
@@ -74,7 +74,7 @@
 - Unit test otomatis (`tests/escposRawbt.test.ts`) memverifikasi byte ESC/POS `58mm` & `80mm`, konversi Base64, dan deteksi Android
 
 ### Phase 7: Admin UI: Bersihkan Rincian Bulan Lama (Safe D1 Purge)
-**Status**: 📋 Planned
+**Status**: ✅ Complete
 **Objective**: Menambahkan tombol khusus **"Bersihkan Rincian Bulan Lama"** beserta modal konfirmasi responsif di halaman Dashboard Admin (`ReportsPage.tsx`) dan endpoint API khusus `ADMIN` (`GET /api/reports/purgeable-months` & `POST /api/reports/purge`) agar Admin dapat menghapus rincian transaksi bulan lalu di `parking_transactions` yang sudah berhasil di-rollup ke `monthly_summaries` langsung dari UI tanpa terminal, menjaga kuota penyimpanan Cloudflare D1 tetap di bawah 500 MB tanpa mengubah angka laporan.
 **Deliverables**:
 - Tipe domain TypeScript ketat (`PurgeableMonthItem`, `PurgePayload`, `PurgeResponse`) di `src/types/domain.ts` dan method client di `src/lib/api.ts`
