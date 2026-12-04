@@ -20,10 +20,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ userRole }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('vehicles');
 
   return (
-    <div className="max-w-6xl space-y-6">
+    <div className="max-w-6xl min-w-0 space-y-6">
       {/* 3 Tab Navigasi Horizontal sesuai desain Stitch */}
-      <div className="border-b border-[#E2E8F0] bg-[#FFFFFF] px-4 rounded-t-lg border-x border-t">
-        <nav className="flex gap-2 overflow-x-auto" aria-label="Tab Pengaturan Sistem">
+      <div className="border-b border-[#E2E8F0] bg-[#FFFFFF] px-2 sm:px-4 rounded-t-lg border-x border-t min-w-0">
+        <nav
+          className="flex gap-2 overflow-x-auto whitespace-nowrap"
+          aria-label="Tab Pengaturan Sistem"
+        >
           {TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (

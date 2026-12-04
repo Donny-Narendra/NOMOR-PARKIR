@@ -108,9 +108,9 @@ export const PrinterConfigTab: React.FC = () => {
         </p>
       </div>
 
-      <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Kiri: Form Konfigurasi */}
-        <form className="lg:col-span-7 space-y-5" onSubmit={handleSave}>
+        <form className="lg:col-span-7 min-w-0 space-y-5" onSubmit={handleSave}>
           {feedback && (
             <div
               role="status"
@@ -333,7 +333,7 @@ export const PrinterConfigTab: React.FC = () => {
         </form>
 
         {/* Kanan: Preview Struk Thermal Hitam-Putih Bergerigi */}
-        <div className="lg:col-span-5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-6 flex flex-col items-center">
+        <div className="lg:col-span-5 min-w-0 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-4 sm:p-6 flex flex-col items-center">
           <div className="w-full flex items-center justify-between mb-4">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#475569]">
               Preview Struk Thermal
@@ -344,8 +344,8 @@ export const PrinterConfigTab: React.FC = () => {
           </div>
 
           <div
-            className={`${
-              config.paperWidth === '80mm' ? 'w-[320px]' : 'w-[260px]'
+            className={`w-full ${
+              config.paperWidth === '80mm' ? 'max-w-[320px]' : 'max-w-[260px]'
             } transition-all duration-150 drop-shadow-sm`}
           >
             <div className="thermal-edge-top" />

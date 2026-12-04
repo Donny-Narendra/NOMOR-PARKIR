@@ -173,8 +173,73 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
         </div>
       )}
 
-      {/* Table */}
-      <div className="overflow-x-auto">
+      {/* Mobile Card List (< md) */}
+      <div className="md:hidden divide-y divide-[#E2E8F0]">
+        {isLoading ? (
+          <div className="p-6 text-center text-sm text-[#475569]">
+            Memuat daftar tarif kendaraan...
+          </div>
+        ) : vehicles.length === 0 ? (
+          <div className="p-6 text-center text-sm text-[#475569]">
+            Belum ada data jenis kendaraan.
+          </div>
+        ) : (
+          vehicles.map((vehicle) => {
+            const active = vehicle.is_active === 1;
+            return (
+              <div key={vehicle.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center justify-center min-w-[28px] h-7 px-2 rounded border border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular font-bold text-xs text-[#0F172A]">
+                        {vehicle.shortcut_key}
+                      </span>
+                      <span className="text-sm font-bold text-[#0F172A]">{vehicle.name}</span>
+                    </div>
+                    <p className="font-mono-tabular text-base font-extrabold text-[#2563EB] mt-1">
+                      {formatRupiah(vehicle.flat_rate)}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={active}
+                    disabled={!isAdmin}
+                    onClick={() => void handleToggleActive(vehicle)}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                      active
+                        ? 'bg-[#16A34A] border-[#16A34A]'
+                        : 'bg-[#CBD5E1] border-[#94A3B8]'
+                    } ${isAdmin ? 'cursor-pointer' : 'cursor-default opacity-80'}`}
+                    aria-label={`Status ${vehicle.name}: ${active ? 'Aktif' : 'Nonaktif'}`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        active ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(vehicle)}
+                    className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Edit3 className="w-4 h-4 text-[#475569]" />
+                    <span>Edit Tarif</span>
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop & Tablet Table (md:) */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">
@@ -261,7 +326,7 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
           aria-modal="true"
           aria-labelledby="vehicle-modal-title"
         >
-          <div className="w-full max-w-md bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg shadow-lg overflow-hidden">
+          <div className="w-full max-w-md bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg shadow-lg overflow-hidden max-h-[90dvh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
               <h3 id="vehicle-modal-title" className="font-headline text-lg font-bold text-[#0F172A]">
                 {editingVehicle ? 'Edit Jenis Kendaraan' : 'Tambah Jenis Kendaraan'}

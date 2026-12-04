@@ -5,5 +5,5 @@ pages_build_output_dir = "dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "nomor-parkir-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "4e716b83-ad8a-4475-a8c3-7385a71e23c6"
 migrations_dir = "migrations"

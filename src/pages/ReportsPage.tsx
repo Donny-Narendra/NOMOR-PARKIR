@@ -4,6 +4,7 @@ import {
   Archive,
   Car,
   CheckCircle2,
+  ChevronDown,
   Crown,
   Download,
   FileSpreadsheet,
@@ -100,6 +101,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
 
   const [isRollupModalOpen, setIsRollupModalOpen] = useState<boolean>(false);
   const [isRunningRollup, setIsRunningRollup] = useState<boolean>(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
 
   const loadDashboard = useCallback(async () => {
     setIsLoading(true);
@@ -183,7 +185,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
           <input
             type="month"
             value={selectedMonth}
@@ -195,37 +197,92 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
             className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] font-mono-tabular text-sm font-semibold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
           />
 
-          <button
-            type="button"
-            disabled={!report}
-            onClick={() =>
-              report && exportTransactionsToCsv(report.transactions.items, report.billingMonth)
-            }
-            className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-          >
-            <Download className="w-4 h-4 text-[#475569]" />
-            <span>Export CSV</span>
-          </button>
+          {/* Mobile Export Dropdown (< md) */}
+          <div className="relative md:hidden">
+            <button
+              type="button"
+              disabled={!report}
+              onClick={() => setIsExportMenuOpen((prev) => !prev)}
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <Download className="w-4 h-4 text-[#475569]" />
+              <span>Export</span>
+              <ChevronDown className="w-4 h-4 text-[#475569]" />
+            </button>
 
-          <button
-            type="button"
-            disabled={!report}
-            onClick={() => report && exportTransactionsToExcel(report)}
-            className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-[#16A34A]" />
-            <span>Export Excel</span>
-          </button>
+            {isExportMenuOpen && report && (
+              <div className="absolute right-0 mt-1.5 w-44 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg shadow-lg z-30 py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportTransactionsToCsv(report.transactions.items, report.billingMonth);
+                    setIsExportMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4 text-[#475569]" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportTransactionsToExcel(report);
+                    setIsExportMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-2"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[#16A34A]" />
+                  <span>Export Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportReportToPdf(report);
+                    setIsExportMenuOpen(false);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 text-left text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] flex items-center gap-2"
+                >
+                  <FileText className="w-4 h-4 text-[#DC2626]" />
+                  <span>Export PDF</span>
+                </button>
+              </div>
+            )}
+          </div>
 
-          <button
-            type="button"
-            disabled={!report}
-            onClick={() => report && exportReportToPdf(report)}
-            className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-          >
-            <FileText className="w-4 h-4 text-[#DC2626]" />
-            <span>Export PDF</span>
-          </button>
+          {/* Desktop & Tablet Export Buttons (md:) */}
+          <div className="hidden md:flex items-center gap-2.5">
+            <button
+              type="button"
+              disabled={!report}
+              onClick={() =>
+                report && exportTransactionsToCsv(report.transactions.items, report.billingMonth)
+              }
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <Download className="w-4 h-4 text-[#475569]" />
+              <span>Export CSV</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!report}
+              onClick={() => report && exportTransactionsToExcel(report)}
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#16A34A]" />
+              <span>Export Excel</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!report}
+              onClick={() => report && exportReportToPdf(report)}
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <FileText className="w-4 h-4 text-[#DC2626]" />
+              <span>Export PDF</span>
+            </button>
+          </div>
 
           {isAdmin && (
             <button
@@ -261,7 +318,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
       )}
 
       {/* 2. Baris 1 — 4 Kartu KPI */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-5">
           <div className="flex items-center justify-between text-xs font-semibold text-[#475569]">
             <span>Total Pendapatan Kumulatif</span>
@@ -322,7 +379,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
       {/* 3. Baris 2 — Visualisasi Data (65% Kiri / 35% Kanan) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Kiri: Grafik Batang Tren Pendapatan Bulanan */}
-        <section className="lg:col-span-8 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-6">
+        <section className="lg:col-span-8 min-w-0 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-4 sm:p-6">
           <div className="flex items-center justify-between mb-6">
             <div>
               <h3 className="font-headline text-base font-bold text-[#0F172A]">
@@ -370,7 +427,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
         </section>
 
         {/* Kanan: Rincian per Jenis Kendaraan Bulan Ini */}
-        <section className="lg:col-span-4 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-6">
+        <section className="lg:col-span-4 min-w-0 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-4 sm:p-6">
           <h3 className="font-headline text-base font-bold text-[#0F172A]">
             Rincian per Jenis Kendaraan
           </h3>
@@ -418,8 +475,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
+          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+            <div className="relative w-full sm:w-56">
               <Search className="w-4 h-4 text-[#475569] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -429,7 +486,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
                   setPage(1);
                 }}
                 placeholder="Cari Plat / No. Karcis..."
-                className="min-h-[44px] w-56 pl-9 pr-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+                className="min-h-[44px] w-full pl-9 pr-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
               />
             </div>
 
@@ -440,7 +497,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
                 setPage(1);
               }}
               aria-label="Filter jenis kendaraan"
-              className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+              className="min-h-[44px] flex-1 sm:flex-none px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
             >
               <option value="">Semua Jenis</option>
               {(report?.vehicles ?? []).map((v) => (
@@ -457,7 +514,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
                 setPage(1);
               }}
               aria-label="Filter metode bayar"
-              className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+              className="min-h-[44px] flex-1 sm:flex-none px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
             >
               <option value="">Semua Metode</option>
               <option value="CASH">Tunai</option>
@@ -467,7 +524,60 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Card List (< md) */}
+        <div className="md:hidden divide-y divide-[#E2E8F0]">
+          {isLoading ? (
+            <div className="p-6 text-center text-sm text-[#475569]">Memuat rincian transaksi...</div>
+          ) : !report || report.transactions.items.length === 0 ? (
+            <div className="p-6 text-center text-sm text-[#475569]">
+              Belum ada transaksi pada bulan {selectedMonth} yang sesuai filter.
+            </div>
+          ) : (
+            report.transactions.items.map((tx) => {
+              const badge = getPaymentBadge(tx.payment_method);
+              return (
+                <div key={tx.id} className="p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
+                        {tx.plate_number}
+                      </span>
+                      <div className="text-xs text-[#475569] mt-0.5">
+                        <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                          {tx.ticket_number}
+                        </span>{' '}
+                        • {tx.vehicle_name}
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 ${badge.className}`}
+                    >
+                      {badge.label}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <span className="font-mono-tabular text-[#475569]">
+                      Masuk {formatDateTimeShort(tx.entry_time)}
+                    </span>
+                    <span className="font-mono-tabular text-sm font-extrabold text-[#0F172A]">
+                      {formatRupiah(tx.amount)}
+                    </span>
+                  </div>
+
+                  {tx.vip_reason && (
+                    <p className="text-xs text-[#5B21B6] bg-[#F3E8FF] px-2.5 py-1 rounded">
+                      VIP: {tx.vip_reason}
+                    </p>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop & Tablet Table (md:) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">

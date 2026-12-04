@@ -198,7 +198,70 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUserRole }) => {
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      {/* Mobile Card List (< md) */}
+      <div className="md:hidden divide-y divide-[#E2E8F0]">
+        {isLoading ? (
+          <div className="p-6 text-center text-sm text-[#475569]">Memuat daftar pengguna...</div>
+        ) : users.length === 0 ? (
+          <div className="p-6 text-center text-sm text-[#475569]">Belum ada data pengguna.</div>
+        ) : (
+          users.map((u) => {
+            const active = u.is_active === 1;
+            return (
+              <div key={u.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#0F172A] truncate">{u.full_name}</p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="font-mono-tabular text-xs font-semibold text-[#475569]">
+                        @{u.username}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${getRoleBadgeClass(
+                          u.role
+                        )}`}
+                      >
+                        {u.role}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={active}
+                    onClick={() => void handleToggleActive(u)}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#16A34A] border-[#16A34A]'
+                        : 'bg-[#CBD5E1] border-[#94A3B8]'
+                    }`}
+                    aria-label={`Status ${u.username}: ${active ? 'Aktif' : 'Nonaktif'}`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        active ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openEditModal(u)}
+                  className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Edit3 className="w-4 h-4 text-[#475569]" />
+                  <span>Edit Pengguna</span>
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop & Tablet Table (md:) */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">
@@ -285,7 +348,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ currentUserRole }) => {
           aria-modal="true"
           aria-labelledby="user-modal-title"
         >
-          <div className="w-full max-w-md bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg shadow-lg overflow-hidden">
+          <div className="w-full max-w-md bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg shadow-lg overflow-hidden max-h-[90dvh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
               <h3 id="user-modal-title" className="font-headline text-lg font-bold text-[#0F172A]">
                 {editingUser ? 'Edit Pengguna' : 'Tambah Pengguna Baru'}

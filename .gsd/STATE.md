@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-04T12:45:25+07:00
+updated: 2026-12-04T13:13:10+07:00
 ---
 
 # Project State
@@ -7,21 +7,21 @@ updated: 2026-12-04T12:45:25+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 4 - Dashboard Laporan, Tutup Buku Bulanan, Export & Verifikasi Build
-**Status:** Complete (All 4 phases of Milestone v1.0 executed)
-**Plan:** 4.1 - 4.3 executed
+**Phase:** 5 - Responsive UI Refactor (Desktop, Tablet, & Mobile Android)
+**Status:** Complete (Ready for `/verify 5`)
+**Plan:** 5.1 - 5.3 executed
 
 ## Last Action
 
-Eksekusi Phase 4 (`/execute 4`) selesai di seluruh 3 wave:
-- Wave 1: Perluasan tipe domain & API client (`domain.ts`, `api.ts`) + Cloudflare Pages Functions `GET /api/reports/dashboard` (Monthly Rollup + bulan berjalan) dan `POST /api/reports/rollup` (Tutup Buku Bulanan).
-- Wave 2: Modul export client-side (`src/lib/exportReport.ts`) untuk CSV, Excel (`.xls`), dan PDF cetak A4 landscape.
-- Wave 3: Integrasi UI Google Stitch `ReportsPage.tsx` (4 KPI + link `Lihat Audit` VIP, Bar Chart Tren Bulanan, Rincian Jenis Kendaraan, Tabel Transaksi + filter & pagination, serta modal Tutup Buku Bulanan), terhubung penuh di `App.tsx`, dan verifikasi production build Cloudflare Pages.
+Eksekusi Phase 5 (`/execute 5`) selesai di seluruh 3 wave:
+- Wave 1: `NetworkStatusBadge.tsx` kompak mobile, `AppShell.tsx` (Desktop `220px`, Tablet mini-sidebar `64px` + drawer, Mobile Bottom Nav `h-16` + `pb-20`), dan `LoginPage.tsx` (`min-h-dvh`, `max-w-[420px] mx-4`).
+- Wave 2: `PosWorkspacePage.tsx` (Segmented Tab + Card List `md:hidden` + Payment Bottom-Sheet di `< lg`, Split View + shortcut `1-4`/`Enter`/`F2` tetap di `lg:`) dan `ShiftsPage.tsx` (`grid-cols-2 lg:grid-cols-4`, `inputMode="numeric"`, Stacked Audit Cards di `< md`).
+- Wave 3: `ReportsPage.tsx` (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`, chart `min-w-0`, Export dropdown mobile, Card List transaksi) dan `SettingsPage.tsx` (tab `overflow-x-auto whitespace-nowrap`, Card List tarif & pengguna, preview printer stacked di `< lg`).
 
 ## Next Steps
 
-1. Jalankan `/verify 4` untuk validasi independen Phase 4 (atau `/complete-milestone` untuk menutup milestone `v1.0`).
-2. Jalankan `npm run pages:dev` untuk pengujian lokal penuh bersama Cloudflare D1 (`nomor-parkir-db`).
+1. Jalankan `/verify 5` untuk menguji visual dan memastikan nol horizontal overflow pada viewport `390x844`, `768x1024`, dan `1440x900`.
+2. Lakukan hard refresh (`Ctrl + Shift + R`) pada `http://127.0.0.1:8788` jika ingin langsung mencoba tampilan terbaru.
 
 ## Active Decisions
 
@@ -31,6 +31,7 @@ Eksekusi Phase 4 (`/execute 4`) selesai di seluruh 3 wave:
 | Backend & DB | Cloudflare Pages Functions (`/functions/api/`) + D1 SQLite | 2026-12-04 | Phase 1-4 |
 | Auth & Hashing | `jose` JWT + HttpOnly Cookie + Web Crypto PBKDF2/SHA-256 | 2026-12-04 | Phase 1-4 |
 | Offline Persistence | `vite-plugin-pwa` + `Dexie.js` (`sync_queue`) + UUID v4 idempotent sync | 2026-12-04 | Phase 2-3 |
+| Responsive Strategy | Mobile Bottom Nav + Card Lists (`< md`), Tablet mini-sidebar (`64px`), Desktop Split View (`lg:`) | 2026-12-04 | Phase 5 |
 
 ## Blockers
 
@@ -42,4 +43,5 @@ None
 
 ## Session Context
 
-- Seluruh 4 fase Milestone `v1.0` telah selesai diimplementasikan dan lulus `npm run typecheck`, `npm run typecheck:functions`, serta `npm run build` (`dist/` + `dist/sw.js` + `dist/manifest.webmanifest`) dengan 0 tipe `any`.
+- `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` lulus (exit code 0) dengan 0 tipe `any`.
+- Tidak ada perubahan pada `/functions/api/`, skema SQL, atau logika Dexie.js offline sync.

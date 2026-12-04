@@ -55,28 +55,33 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
 
   const renderLabel = (): React.ReactNode => {
     if (status === 'online' && !hasPending) {
-      return <span>{config.label}</span>;
+      return (
+        <span className="inline-flex items-center">
+          <span>Online</span>
+          <span className="hidden sm:inline">&nbsp;• Tersinkronisasi</span>
+        </span>
+      );
     }
 
     if (status === 'online' && hasPending) {
       return (
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1 sm:gap-1.5">
           <span>Online •</span>
           <span className="font-mono tabular-nums font-bold">{safePendingCount}</span>
-          <span>Antrean</span>
+          <span className="hidden sm:inline">Antrean</span>
         </span>
       );
     }
 
     if (status === 'offline') {
       return (
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1 sm:gap-1.5">
           <span>{config.label}</span>
           {hasPending && (
             <>
               <span>•</span>
               <span className="font-mono tabular-nums font-bold">{safePendingCount}</span>
-              <span>Antrean</span>
+              <span className="hidden sm:inline">Antrean</span>
             </>
           )}
         </span>
@@ -84,13 +89,14 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
     }
 
     return (
-      <span className="inline-flex items-center gap-1.5">
-        <span>{config.label}</span>
+      <span className="inline-flex items-center gap-1 sm:gap-1.5">
+        <span className="sm:hidden">Sync</span>
+        <span className="hidden sm:inline">{config.label}</span>
         {hasPending && (
           <>
             <span>•</span>
             <span className="font-mono tabular-nums font-bold">{safePendingCount}</span>
-            <span>Antrean</span>
+            <span className="hidden sm:inline">Antrean</span>
           </>
         )}
       </span>
@@ -129,8 +135,8 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
     );
 
   const baseClassName = [
-    'inline-flex items-center justify-center gap-2',
-    'min-h-[44px] px-3.5 py-2 rounded-full border',
+    'inline-flex items-center justify-center gap-1.5 sm:gap-2',
+    'min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full border',
     'text-xs font-semibold tracking-tight whitespace-nowrap shrink-0',
     'select-none transition-colors duration-150',
     config.containerClass,

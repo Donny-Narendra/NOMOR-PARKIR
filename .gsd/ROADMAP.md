@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 4 Complete (All Milestone v1.0 Phases Complete — Ready for `/verify 4` or `/complete-milestone`)
+> **Current Phase**: Phase 5 Complete (Ready for `/verify 5`)
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -10,6 +10,7 @@
 - [x] Workspace Pos Parkir (Entry/Exit, keyboard shortcut `1-4`, `Enter`, `F2`), Manajemen Shift & Rekonsiliasi, serta Cetak Printer Thermal `58mm`/`80mm`.
 - [x] Dukungan Offline-First PWA (`vite-plugin-pwa` + `Dexie.js`), binding `NetworkStatusBadge.tsx` ke `useOfflineSync`, dan endpoint idempoten `POST /api/sync/batch`.
 - [x] Dashboard Laporan (`monthly_summaries` + transaksi bulan berjalan), Tutup Buku Bulanan (`POST /api/reports/rollup`), Export CSV/Excel/PDF client-side, dan verifikasi build Cloudflare Pages.
+- [x] Responsive UI tanpa horizontal overflow pada Mobile Android (360px–430px), Tablet (768px), dan Desktop (1440px) di seluruh 5 halaman.
 
 ## Phases
 
@@ -48,3 +49,14 @@
 - UI Dashboard & Laporan Keuangan (4 Kartu KPI, Bar Chart Tren Pendapatan Bulanan, Rincian Jenis Kendaraan, Tabel Transaksi Bulan Berjalan + filter & pagination)
 - Modul Export client-side (CSV, Excel, PDF)
 - Verifikasi akhir (`tsc --noEmit`, `vite build`, dan pengujian lokal `wrangler pages dev`)
+
+### Phase 5: Responsive UI Refactor (Desktop, Tablet, & Mobile Android)
+**Status**: ✅ Complete
+**Objective**: Merefaktor layout seluruh 5 halaman dan App Shell agar responsif penuh tanpa *horizontal overflow* di Mobile Android (`360px–430px`), Tablet (`768px`), dan Desktop (`1440px`), dengan tetap mempertahankan 100% Design System NOMOR-PARKIR, logika API Cloudflare D1 (`/functions/api/`), skema SQL, Dexie.js offline sync, serta shortcut keyboard desktop (`1-4`, `Enter`, `F2`).
+**Deliverables**:
+- App Shell responsif (Desktop sidebar `220px`, Tablet mini-sidebar `64px` + drawer toggle, Mobile bottom nav `h-16` + `pb-20` + `NetworkStatusBadge` kompak)
+- LoginPage (`min-h-dvh`, `max-w-[420px] mx-4`, `min-h-12`)
+- PosWorkspacePage (Desktop Split View + shortcuts, Mobile/Tablet Segmented Tab + Card List `md:hidden` + Payment bottom-sheet)
+- ShiftsPage (`grid-cols-2 lg:grid-cols-4`, `inputMode="numeric"`, Stacked Audit Cards di mobile)
+- ReportsPage (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`, chart `min-w-0`, Export dropdown di mobile, Card List transaksi)
+- SettingsPage (tab horizontal `overflow-x-auto whitespace-nowrap`, Card List tarif & pengguna di mobile, stacked Printer Thermal preview `< lg`)

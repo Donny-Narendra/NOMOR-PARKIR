@@ -8,6 +8,7 @@ import {
   QrCode,
   Search,
   Ticket,
+  X,
 } from 'lucide-react';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
@@ -69,6 +70,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [vipReason, setVipReason] = useState<string>('');
   const [isSubmittingExit, setIsSubmittingExit] = useState<boolean>(false);
+
+  const [mobileTab, setMobileTab] = useState<'entry' | 'exit'>('entry');
+  const [isMobilePaymentOpen, setIsMobilePaymentOpen] = useState<boolean>(false);
 
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -386,6 +390,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setParkedList(remaining);
       setSelectedExitTx(remaining[0] ?? null);
       setVipReason('');
+      setIsMobilePaymentOpen(false);
 
       setFeedback({
         ok: true,
@@ -416,6 +421,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setParkedList(remaining);
       setSelectedExitTx(remaining[0] ?? null);
       setVipReason('');
+      setIsMobilePaymentOpen(false);
 
       setFeedback({
         ok: true,
@@ -445,8 +451,126 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       : selectedExitTx.flat_rate
     : 0;
 
+  const handleSelectExitVehicle = (tx: ParkingTransaction): void => {
+    setSelectedExitTx(tx);
+    setIsMobilePaymentOpen(true);
+  };
+
+  const renderPaymentCardBody = (): React.ReactNode => {
+    if (!selectedExitTx) {
+      return (
+        <div className="py-4 text-center text-sm text-[#475569]">
+          Pilih salah satu kendaraan dari daftar{' '}
+          <span className="font-semibold">SEDANG PARKIR</span> untuk memproses pembayaran keluar.
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
+          <div>
+            <p className="text-xs font-semibold text-[#475569]">
+              Detail Pembayaran • {selectedExitTx.ticket_number}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-1">
+              <span className="font-mono-tabular text-xl font-extrabold text-[#0F172A]">
+                {selectedExitTx.plate_number}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-semibold text-[#475569]">
+                {selectedExitTx.vehicle_name}
+              </span>
+            </div>
+          </div>
+
+          <div className="text-left sm:text-right">
+            <p className="text-xs font-semibold text-[#475569]">Total Tagihan</p>
+            <p className="font-mono-tabular text-2xl font-extrabold text-[#0F172A]">
+              {formatRupiah(computedTotal)}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button
+            type="button"
+            onClick={() => setPaymentMethod('CASH')}
+            className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+              paymentMethod === 'CASH'
+                ? 'bg-[#16A34A] text-white border-2 border-[#16A34A]'
+                : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#DCFCE7]/40'
+            }`}
+          >
+            <Banknote className="w-4 h-4" />
+            <span>Tunai</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPaymentMethod('QRIS')}
+            className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+              paymentMethod === 'QRIS'
+                ? 'bg-[#2563EB] text-white border-2 border-[#2563EB]'
+                : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#EFF6FF]'
+            }`}
+          >
+            <QrCode className="w-4 h-4" />
+            <span>QRIS Statis</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPaymentMethod('VIP')}
+            className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+              paymentMethod === 'VIP'
+                ? 'bg-[#7C3AED] text-white border-2 border-[#7C3AED]'
+                : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#F3E8FF]/60'
+            }`}
+          >
+            <Crown className="w-4 h-4" />
+            <span>Gratis / VIP</span>
+          </button>
+        </div>
+
+        {paymentMethod === 'VIP' && (
+          <div>
+            <label
+              htmlFor="vip-reason-select"
+              className="block text-xs font-semibold text-[#5B21B6] mb-1.5"
+            >
+              Alasan Gratis / VIP (Wajib Dipilih)
+            </label>
+            <select
+              id="vip-reason-select"
+              value={vipReason}
+              onChange={(e) => setVipReason(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#7C3AED]/50 bg-[#FFFFFF] text-sm font-semibold text-[#0F172A] focus:outline-none focus:border-[#7C3AED]"
+            >
+              <option value="">-- Pilih Alasan --</option>
+              {VIP_REASONS.map((reason) => (
+                <option key={reason} value={reason}>
+                  {reason}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={isSubmittingExit || !activeShift}
+          onClick={() => void handleCompletePayment()}
+          className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+        >
+          <CheckCircle2 className="w-5 h-5" />
+          <span>{isSubmittingExit ? 'Menyimpan...' : 'Selesaikan Pembayaran'}</span>
+        </button>
+      </>
+    );
+  };
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {!activeShift && (
         <div className="p-4 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-sm font-semibold">
@@ -484,21 +608,51 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         </div>
       )}
 
-      {/* Split View 2 Kolom (45% Kiri / 55% Kanan) */}
+      {/* Segmented Tab untuk Mobile & Tablet (< lg) */}
+      <div className="lg:hidden grid grid-cols-2 p-1 rounded-lg bg-[#E2E8F0]/70 border border-[#E2E8F0] gap-1">
+        <button
+          type="button"
+          onClick={() => setMobileTab('entry')}
+          className={`min-h-[44px] px-3 rounded-md text-sm font-bold transition-colors ${
+            mobileTab === 'entry'
+              ? 'bg-[#FFFFFF] text-[#2563EB] shadow-sm'
+              : 'text-[#475569] hover:text-[#0F172A]'
+          }`}
+        >
+          Kendaraan Masuk
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab('exit')}
+          className={`min-h-[44px] px-3 rounded-md text-sm font-bold transition-colors ${
+            mobileTab === 'exit'
+              ? 'bg-[#FFFFFF] text-[#2563EB] shadow-sm'
+              : 'text-[#475569] hover:text-[#0F172A]'
+          }`}
+        >
+          Kendaraan Keluar ({parkedList.length})
+        </button>
+      </div>
+
+      {/* Split View 2 Kolom di Desktop (lg: 45%/55%), Tabbed di < lg */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* PANEL KIRI (45% -> 5 cols): Kendaraan Masuk (Entry) */}
-        <section className="lg:col-span-5 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
-          <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+        <section
+          className={`${
+            mobileTab === 'entry' ? 'block' : 'hidden'
+          } lg:block lg:col-span-5 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden`}
+        >
+          <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <Ticket className="w-5 h-5 text-[#2563EB]" />
               <h2 className="font-headline text-base font-bold text-[#0F172A]">
                 Kendaraan Masuk (Entry)
               </h2>
             </div>
-            <span className="text-xs font-medium text-[#475569]">Tarif Flat Wisata</span>
+            <span className="text-xs font-medium text-[#475569]">Tarif Flat</span>
           </div>
 
-          <form className="p-6 space-y-5" onSubmit={(e) => void handleEntrySubmit(e)}>
+          <form className="p-4 sm:p-6 space-y-5" onSubmit={(e) => void handleEntrySubmit(e)}>
             <div>
               <label
                 htmlFor="entry-plate-input"
@@ -514,14 +668,16 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 value={plateNumber}
                 onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
                 placeholder="B 1234 XYZ"
-                className="w-full min-h-[60px] px-4 rounded-lg border-2 border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular text-2xl font-extrabold uppercase tracking-wider text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+                className="w-full min-h-[56px] sm:min-h-[60px] px-4 rounded-lg border-2 border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
               />
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm font-semibold text-[#0F172A]">Pilih Jenis Kendaraan</span>
-                <span className="text-xs text-[#475569]">Tekan shortcut [1–4]</span>
+                <span className="hidden lg:inline text-xs text-[#475569]">
+                  Tekan shortcut [1–4]
+                </span>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -532,14 +688,14 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                       key={vehicle.id}
                       type="button"
                       onClick={() => setSelectedVehicleId(vehicle.id)}
-                      className={`relative min-h-[88px] p-4 rounded-lg text-left transition-all flex flex-col justify-between ${
+                      className={`relative min-h-[84px] sm:min-h-[88px] p-3.5 sm:p-4 rounded-lg text-left transition-all flex flex-col justify-between ${
                         isSelected
                           ? 'border-2 border-[#2563EB] bg-[#EFF6FF]'
                           : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
                       }`}
                     >
                       <span
-                        className={`absolute top-2.5 right-2.5 inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded font-mono-tabular text-xs font-bold border ${
+                        className={`hidden lg:inline-flex absolute top-2.5 right-2.5 items-center justify-center min-w-[26px] h-6 px-1.5 rounded font-mono-tabular text-xs font-bold border ${
                           isSelected
                             ? 'bg-[#2563EB] text-white border-[#2563EB]'
                             : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
@@ -548,7 +704,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                         [{vehicle.shortcut_key}]
                       </span>
 
-                      <span className="text-sm font-bold text-[#0F172A] pr-8">
+                      <span className="text-sm font-bold text-[#0F172A] lg:pr-8">
                         {vehicle.name}
                       </span>
                       <span className="font-mono-tabular text-base font-extrabold text-[#2563EB] mt-1">
@@ -567,15 +723,20 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             >
               <Printer className="w-5 h-5" />
               <span>
-                {isSubmittingEntry ? 'Mencetak Karcis...' : 'Cetak Karcis Masuk [Enter]'}
+                {isSubmittingEntry ? 'Mencetak Karcis...' : 'Cetak Karcis Masuk'}
+                {!isSubmittingEntry && <span className="hidden lg:inline"> [Enter]</span>}
               </span>
             </button>
           </form>
         </section>
 
         {/* PANEL KANAN (55% -> 7 cols): Kendaraan Keluar & Pembayaran (Exit) */}
-        <section className="lg:col-span-7 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex flex-col">
-          <div className="px-6 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
+        <section
+          className={`${
+            mobileTab === 'exit' ? 'flex' : 'hidden'
+          } lg:flex lg:col-span-7 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex-col`}
+        >
+          <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-headline text-base font-bold text-[#0F172A]">
               Kendaraan Keluar &amp; Pembayaran (Exit)
             </h2>
@@ -584,8 +745,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             </span>
           </div>
 
-          <div className="p-6 space-y-5">
-            {/* Search Bar [F2] */}
+          <div className="p-4 sm:p-6 space-y-5">
+            {/* Search Bar */}
             <div className="relative">
               <Search className="w-5 h-5 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -598,13 +759,68 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                   setSearchQuery(val);
                   void handleSearch(val);
                 }}
-                placeholder="Cari Nomor Karcis atau Plat Nomor... [F2]"
-                className="w-full min-h-[48px] pl-11 pr-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+                placeholder="Cari Nomor Karcis atau Plat Nomor..."
+                className="w-full min-h-[48px] pl-11 pr-14 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
               />
+              <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded border border-[#E2E8F0] bg-[#FFFFFF] font-mono-tabular text-[11px] font-bold text-[#475569] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                F2
+              </span>
             </div>
 
-            {/* Tabel Kendaraan Sedang Parkir */}
-            <div className="border border-[#E2E8F0] rounded-lg overflow-hidden">
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden space-y-2.5">
+              {isLoadingParked ? (
+                <div className="p-6 text-center text-sm text-[#475569] border border-[#E2E8F0] rounded-lg">
+                  Memuat kendaraan sedang parkir...
+                </div>
+              ) : parkedList.length === 0 ? (
+                <div className="p-6 text-center text-sm text-[#475569] border border-[#E2E8F0] rounded-lg">
+                  Tidak ada kendaraan berstatus SEDANG PARKIR.
+                </div>
+              ) : (
+                parkedList.map((tx) => {
+                  const isPicked = selectedExitTx?.id === tx.id;
+                  return (
+                    <div
+                      key={tx.id}
+                      className={`p-3.5 rounded-lg border transition-colors ${
+                        isPicked
+                          ? 'border-[#2563EB] bg-[#EFF6FF]/60'
+                          : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
+                            {tx.plate_number}
+                          </div>
+                          <div className="text-xs text-[#475569] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                              {tx.ticket_number}
+                            </span>
+                            <span>•</span>
+                            <span>{tx.vehicle_name}</span>
+                            <span>•</span>
+                            <span className="font-mono-tabular">{formatTimeWib(tx.entry_time)}</span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSelectExitVehicle(tx)}
+                          className="min-h-[44px] px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shrink-0 transition-colors"
+                        >
+                          Proses Keluar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop & Tablet Table (md:) */}
+            <div className="hidden md:block border border-[#E2E8F0] rounded-lg overflow-hidden">
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-left border-collapse">
                   <thead className="sticky top-0 bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">
@@ -652,7 +868,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                             <td className="py-2.5 px-4 text-right">
                               <button
                                 type="button"
-                                onClick={() => setSelectedExitTx(tx)}
+                                onClick={() => handleSelectExitVehicle(tx)}
                                 className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
                                   isPicked
                                     ? 'bg-[#2563EB] text-white'
@@ -671,122 +887,40 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               </div>
             </div>
 
-            {/* Card Detail Pembayaran */}
-            <div className="p-5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] space-y-4">
-              {selectedExitTx ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
-                    <div>
-                      <p className="text-xs font-semibold text-[#475569]">
-                        Detail Pembayaran • {selectedExitTx.ticket_number}
-                      </p>
-                      <div className="flex items-center gap-3 mt-1">
-                        <span className="font-mono-tabular text-xl font-extrabold text-[#0F172A]">
-                          {selectedExitTx.plate_number}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-semibold text-[#475569]">
-                          {selectedExitTx.vehicle_name}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <p className="text-xs font-semibold text-[#475569]">Total Tagihan</p>
-                      <p className="font-mono-tabular text-2xl font-extrabold text-[#0F172A]">
-                        {formatRupiah(computedTotal)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* 3 Tombol Metode Bayar */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('CASH')}
-                      className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
-                        paymentMethod === 'CASH'
-                          ? 'bg-[#16A34A] text-white border-2 border-[#16A34A]'
-                          : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#DCFCE7]/40'
-                      }`}
-                    >
-                      <Banknote className="w-4 h-4" />
-                      <span>Tunai</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('QRIS')}
-                      className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
-                        paymentMethod === 'QRIS'
-                          ? 'bg-[#2563EB] text-white border-2 border-[#2563EB]'
-                          : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#EFF6FF]'
-                      }`}
-                    >
-                      <QrCode className="w-4 h-4" />
-                      <span>QRIS Statis</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('VIP')}
-                      className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
-                        paymentMethod === 'VIP'
-                          ? 'bg-[#7C3AED] text-white border-2 border-[#7C3AED]'
-                          : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#F3E8FF]/60'
-                      }`}
-                    >
-                      <Crown className="w-4 h-4" />
-                      <span>Gratis / VIP</span>
-                    </button>
-                  </div>
-
-                  {/* Dropdown Alasan Wajib Gratis / VIP */}
-                  {paymentMethod === 'VIP' && (
-                    <div>
-                      <label
-                        htmlFor="vip-reason-select"
-                        className="block text-xs font-semibold text-[#5B21B6] mb-1.5"
-                      >
-                        Alasan Gratis / VIP (Wajib Dipilih)
-                      </label>
-                      <select
-                        id="vip-reason-select"
-                        value={vipReason}
-                        onChange={(e) => setVipReason(e.target.value)}
-                        className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#7C3AED]/50 bg-[#FFFFFF] text-sm font-semibold text-[#0F172A] focus:outline-none focus:border-[#7C3AED]"
-                      >
-                        <option value="">-- Pilih Alasan --</option>
-                        {VIP_REASONS.map((reason) => (
-                          <option key={reason} value={reason}>
-                            {reason}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isSubmittingExit || !activeShift}
-                    onClick={() => void handleCompletePayment()}
-                    className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    <CheckCircle2 className="w-5 h-5" />
-                    <span>
-                      {isSubmittingExit ? 'Menyimpan...' : 'Selesaikan Pembayaran'}
-                    </span>
-                  </button>
-                </>
-              ) : (
-                <div className="py-4 text-center text-sm text-[#475569]">
-                  Pilih salah satu kendaraan dari tabel <span className="font-semibold">SEDANG PARKIR</span>{' '}
-                  untuk memproses pembayaran keluar.
-                </div>
-              )}
+            {/* Card Detail Pembayaran inline di Desktop (lg:) */}
+            <div className="hidden lg:block p-5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] space-y-4">
+              {renderPaymentCardBody()}
             </div>
           </div>
         </section>
       </div>
+
+      {/* Modal / Bottom-Sheet Pembayaran untuk Mobile & Tablet (< lg) */}
+      {isMobilePaymentOpen && selectedExitTx && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-[#0F172A]/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pembayaran Kendaraan Keluar"
+        >
+          <div className="w-full sm:max-w-lg bg-[#FFFFFF] border-t sm:border border-[#E2E8F0] rounded-t-2xl sm:rounded-lg shadow-xl max-h-[90dvh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between sticky top-0 bg-[#FFFFFF]">
+              <h3 className="font-headline text-base font-bold text-[#0F172A]">
+                Konfirmasi Pembayaran Keluar
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsMobilePaymentOpen(false)}
+                aria-label="Tutup panel pembayaran"
+                className="p-2 rounded-lg text-[#475569] hover:bg-[#F8FAFC]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 bg-[#F8FAFC]">{renderPaymentCardBody()}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

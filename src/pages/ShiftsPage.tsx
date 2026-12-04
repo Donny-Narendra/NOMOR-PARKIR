@@ -226,7 +226,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
             </button>
           </div>
 
-          <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+          <div className="p-4 sm:p-6 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="p-4 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
               <p className="text-xs font-semibold text-[#475569]">Petugas Aktif</p>
               <p className="text-sm font-bold text-[#0F172A] mt-1">{activeShift.user_full_name}</p>
@@ -290,11 +290,12 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
                 <input
                   id="opening-cash"
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   step={1000}
                   value={openingCashInput}
                   onChange={(e) => setOpeningCashInput(e.target.value)}
-                  className="w-48 min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] font-mono-tabular text-base font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                  className="w-full sm:w-48 min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] font-mono-tabular text-base font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
               <button
@@ -355,6 +356,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
                 <input
                   id="actual-cash-input"
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   step={500}
                   value={actualCashInput}
@@ -428,41 +430,126 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="date"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              aria-label="Filter tanggal shift"
-              className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
-            />
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
+              <input
+                type="date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                aria-label="Filter tanggal shift"
+                className="w-full sm:w-auto min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+              />
 
-            <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 gap-1">
-              {(
-                [
-                  { id: 'ALL', label: 'Semua' },
-                  { id: 'CLOSED', label: 'Menunggu Verifikasi' },
-                  { id: 'VERIFIED', label: 'Terverifikasi' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`min-h-[36px] px-3 rounded-md text-xs font-semibold transition-colors ${
-                    statusFilter === tab.id
-                      ? 'bg-[#2563EB] text-white'
-                      : 'text-[#475569] hover:text-[#0F172A]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 gap-1 overflow-x-auto max-w-full">
+                {(
+                  [
+                    { id: 'ALL', label: 'Semua' },
+                    { id: 'CLOSED', label: 'Menunggu Verifikasi' },
+                    { id: 'VERIFIED', label: 'Terverifikasi' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`min-h-[36px] px-3 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+                      statusFilter === tab.id
+                        ? 'bg-[#2563EB] text-white'
+                        : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="overflow-x-auto">
+          {/* Mobile Stacked Audit Cards (< md) */}
+          <div className="md:hidden divide-y divide-[#E2E8F0]">
+            {isLoading ? (
+              <div className="p-6 text-center text-sm text-[#475569]">Memuat riwayat shift...</div>
+            ) : shifts.length === 0 ? (
+              <div className="p-6 text-center text-sm text-[#475569]">
+                Belum ada riwayat shift yang sesuai filter.
+              </div>
+            ) : (
+              shifts.map((shift) => {
+                const diff =
+                  shift.actual_cash !== null ? shift.actual_cash - shift.expected_cash : null;
+                return (
+                  <div key={shift.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[#0F172A]">{shift.user_full_name}</p>
+                        <p className="text-xs font-mono-tabular text-[#475569] mt-0.5">
+                          {formatDateTimeWib(shift.opened_at)}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${getStatusBadgeClass(
+                          shift.status
+                        )}`}
+                      >
+                        {shift.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-[#F8FAFC] p-3 rounded-lg border border-[#E2E8F0]">
+                      <div>
+                        <span className="text-[#475569]">Tunai Sistem</span>
+                        <p className="font-mono-tabular font-bold text-[#0F172A] mt-0.5">
+                          {formatRupiah(shift.expected_cash)}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#475569]">Tunai Fisik</span>
+                        <p className="font-mono-tabular font-bold text-[#0F172A] mt-0.5">
+                          {shift.actual_cash !== null ? formatRupiah(shift.actual_cash) : '-'}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#475569]">Selisih</span>
+                        <p className="font-mono-tabular font-bold mt-0.5">
+                          {diff === null ? (
+                            <span className="text-[#475569]">-</span>
+                          ) : diff === 0 ? (
+                            <span className="text-[#16A34A]">Rp 0</span>
+                          ) : diff < 0 ? (
+                            <span className="text-[#DC2626]">{formatRupiah(diff)}</span>
+                          ) : (
+                            <span className="text-[#D97706]">+{formatRupiah(diff)}</span>
+                          )}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#475569]">QRIS • VIP</span>
+                        <p className="font-mono-tabular font-semibold text-[#0F172A] mt-0.5">
+                          {formatRupiah(shift.expected_qris)} •{' '}
+                          <span className="text-[#7C3AED]">{shift.vip_count}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {canVerify && shift.status === 'CLOSED' && (
+                      <button
+                        type="button"
+                        disabled={verifyingId === shift.id}
+                        onClick={() => void handleVerifyShift(shift.id)}
+                        className="w-full min-h-[44px] px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>
+                          {verifyingId === shift.id ? 'Memverifikasi...' : 'Verifikasi Shift'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">

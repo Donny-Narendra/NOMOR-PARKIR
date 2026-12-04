@@ -36,9 +36,9 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-geometric-subtle font-sans text-[#0F172A] flex items-center justify-center p-6 antialiased">
-      <main className="w-full max-w-[420px]">
-        <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-8 shadow-sm">
+    <div className="min-h-dvh bg-geometric-subtle font-sans text-[#0F172A] flex items-center justify-center py-6 antialiased">
+      <main className="w-full max-w-[420px] mx-4">
+        <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-6 sm:p-8 shadow-sm">
           {/* Header Card */}
           <div className="flex flex-col items-center text-center mb-8">
             <div className="w-12 h-12 rounded-lg bg-[#2563EB] text-white flex items-center justify-center mb-4">
