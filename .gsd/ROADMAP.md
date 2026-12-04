@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 6 Verified (v1.0 Complete)
+> **Current Phase**: Phase 7 Planned
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -12,6 +12,7 @@
 - [x] Dashboard Laporan (`monthly_summaries` + transaksi bulan berjalan), Tutup Buku Bulanan (`POST /api/reports/rollup`), Export CSV/Excel/PDF client-side, dan verifikasi build Cloudflare Pages.
 - [x] Responsive UI tanpa horizontal overflow pada Mobile Android (360px–430px), Tablet (768px), dan Desktop (1440px) di seluruh 5 halaman.
 - [x] Cetak instan 1 klik di HP Android untuk printer thermal Bluetooth Classic/SPP & BLE (`58mm`/`80mm`) secara 100% offline via jembatan RawBT (`rawbt:base64,...`) tanpa mengubah D1 API, Dexie.js, maupun mode cetak PC (`webusb`, `bluetooth`, `browser_kiosk`).
+- [ ] Admin UI **Bersihkan Rincian Bulan Lama (Safe D1 Purge)** khusus role `ADMIN` dengan 4 pengaman server-side agar kuota Cloudflare D1 tetap di bawah 500 MB tanpa memengaruhi angka laporan di `monthly_summaries`.
 
 ## Phases
 
@@ -71,3 +72,13 @@
 - Pembaruan Tab Konfigurasi Printer Thermal (`PrinterConfigTab.tsx`) dengan opsi radio **"Bluetooth Android (RawBT 1-Klik)"**, persistensi mode `RAWBT` ke `localStorage`, dan Tes Cetak Karcis langsung ke RawBT
 - Integrasi `PosWorkspacePage.tsx` & `src/lib/printer.ts` untuk cetak karcis masuk dan struk keluar 1 klik via `printViaRawBT` tanpa membuka dialog Browser Print
 - Unit test otomatis (`tests/escposRawbt.test.ts`) memverifikasi byte ESC/POS `58mm` & `80mm`, konversi Base64, dan deteksi Android
+
+### Phase 7: Admin UI: Bersihkan Rincian Bulan Lama (Safe D1 Purge)
+**Status**: 📋 Planned
+**Objective**: Menambahkan tombol khusus **"Bersihkan Rincian Bulan Lama"** beserta modal konfirmasi responsif di halaman Dashboard Admin (`ReportsPage.tsx`) dan endpoint API khusus `ADMIN` (`GET /api/reports/purgeable-months` & `POST /api/reports/purge`) agar Admin dapat menghapus rincian transaksi bulan lalu di `parking_transactions` yang sudah berhasil di-rollup ke `monthly_summaries` langsung dari UI tanpa terminal, menjaga kuota penyimpanan Cloudflare D1 tetap di bawah 500 MB tanpa mengubah angka laporan.
+**Deliverables**:
+- Tipe domain TypeScript ketat (`PurgeableMonthItem`, `PurgePayload`, `PurgeResponse`) di `src/types/domain.ts` dan method client di `src/lib/api.ts`
+- Cloudflare Pages Function `GET /api/reports/purgeable-months` (khusus `ADMIN`) mengembalikan daftar bulan lalu yang sudah memiliki baris di `monthly_summaries` dan masih memiliki baris rincian `status != 'PARKED'` di `parking_transactions`
+- Cloudflare Pages Function `POST /api/reports/purge` (khusus `ADMIN`) dengan 4 pengaman wajib server-side: validasi `YYYY-MM` & tolak `>= current_month` (`400`), cek eksistensi `monthly_summaries` (`409`), hapus aman `WHERE billing_month = ? AND status != 'PARKED'`, kembalikan `{ success: true, billing_month, deleted_rows }`
+- Tombol **"Bersihkan Rincian Bulan Lama"** (outline danger + ikon tempat sampah, khusus `ADMIN`) di sebelah **"Tutup Buku Bulanan"** dan modal konfirmasi responsif (`PurgeOldDetailsModal.tsx`) sesuai Design System NOMOR-PARKIR (Slate 50/900, Danger Red `#DC2626`)
+- Verifikasi empiris (`npm run typecheck`, `npm run typecheck:functions`, `npm run build`, dan uji `curl` D1 lokal: `403`, `400`, `409`, serta `200` dengan angka `GET /api/reports/dashboard` 100% identik sebelum vs sesudah purge)
