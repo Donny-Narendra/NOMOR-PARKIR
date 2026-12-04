@@ -247,6 +247,22 @@ export interface RollupResponse {
   closed_at: string;
 }
 
+export interface PurgeableMonthItem {
+  billing_month: string;
+  detail_rows_count: number;
+  summary_total_vehicles: number;
+}
+
+export interface PurgePayload {
+  billing_month: string;
+}
+
+export interface PurgeResponse {
+  success: true;
+  billing_month: string;
+  deleted_rows: number;
+}
+
 export interface ApiErrorResponse {
   error: string;
 }
