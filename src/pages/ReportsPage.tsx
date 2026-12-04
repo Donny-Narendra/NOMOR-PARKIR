@@ -10,10 +10,12 @@ import {
   FileSpreadsheet,
   FileText,
   Search,
+  Trash2,
   TrendingUp,
   Wallet,
   X,
 } from 'lucide-react';
+import { PurgeOldDetailsModal } from '../components/PurgeOldDetailsModal';
 import { api, ApiClientError } from '../lib/api';
 import {
   exportAnnualSummaryToCsv,
@@ -24,6 +26,7 @@ import {
 import type {
   DashboardReportResponse,
   PaymentMethod,
+  PurgeResponse,
   UserRole,
 } from '../types/domain';
 
@@ -102,6 +105,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const [isRollupModalOpen, setIsRollupModalOpen] = useState<boolean>(false);
+  const [isPurgeModalOpen, setIsPurgeModalOpen] = useState<boolean>(false);
   const [purgeOldTransactions, setPurgeOldTransactions] = useState<boolean>(false);
   const [isRunningRollup, setIsRunningRollup] = useState<boolean>(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
@@ -178,6 +182,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
     } finally {
       setIsRunningRollup(false);
     }
+  };
+
+  const handlePurgeSuccess = async (result: PurgeResponse): Promise<void> => {
+    setErrorMessage(null);
+    setSuccessMessage(
+      `Berhasil membersihkan ${result.deleted_rows.toLocaleString('id-ID')} baris rincian transaksi bulan ${result.billing_month}. Angka laporan di Rangkuman Bulanan tetap terjaga.`
+    );
+    await loadDashboard();
   };
 
   const maxTrendRevenue = Math.max(
@@ -328,14 +340,25 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
           </div>
 
           {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setIsRollupModalOpen(true)}
-              className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
-            >
-              <Archive className="w-4 h-4" />
-              <span>Tutup Buku Bulanan</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setIsRollupModalOpen(true)}
+                className="min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors max-w-full"
+              >
+                <Archive className="w-4 h-4 shrink-0" />
+                <span>Tutup Buku Bulanan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsPurgeModalOpen(true)}
+                className="min-h-[44px] px-3.5 rounded-lg border border-[#DC2626]/40 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors max-w-full"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>Bersihkan Rincian Bulan Lama</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -792,6 +815,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
             </div>
           </div>
         </div>
+      )}
+      {/* Modal Bersihkan Rincian Bulan Lama (Khusus ADMIN) */}
+      {isAdmin && (
+        <PurgeOldDetailsModal
+          isOpen={isPurgeModalOpen}
+          onClose={() => setIsPurgeModalOpen(false)}
+          onPurgeSuccess={handlePurgeSuccess}
+        />
       )}
     </div>
   );

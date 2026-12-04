@@ -10,6 +10,9 @@ import type {
   ParkingExitPayload,
   ParkingTransaction,
   PaymentMethod,
+  PurgeableMonthItem,
+  PurgePayload,
+  PurgeResponse,
   RollupPayload,
   RollupResponse,
   ShiftRecord,
@@ -178,6 +181,15 @@ export const api = {
     },
     rollup: (payload: RollupPayload): Promise<RollupResponse> =>
       requestJson<RollupResponse>('/api/reports/rollup', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    purgeableMonths: (): Promise<PurgeableMonthItem[]> =>
+      requestJson<PurgeableMonthItem[]>('/api/reports/purgeable-months', {
+        method: 'GET',
+      }),
+    purge: (payload: PurgePayload): Promise<PurgeResponse> =>
+      requestJson<PurgeResponse>('/api/reports/purge', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
