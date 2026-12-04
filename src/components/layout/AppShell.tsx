@@ -22,6 +22,8 @@ interface AppShellProps {
   isOfflineSession?: boolean;
   networkStatus: NetworkStatus;
   pendingSyncCount: number;
+  retryCount?: number;
+  syncError?: string | null;
   onManualSync: () => void;
   onSelectNav: (section: NavSection) => void;
   onLogout: () => Promise<void>;
@@ -95,6 +97,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   isOfflineSession = false,
   networkStatus,
   pendingSyncCount,
+  retryCount = 0,
+  syncError = null,
   onManualSync,
   onSelectNav,
   onLogout,
@@ -313,6 +317,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             <NetworkStatusBadge
               status={networkStatus}
               pendingCount={pendingSyncCount}
+              retryCount={retryCount}
+              errorMessage={syncError}
               onManualSync={onManualSync}
             />
 

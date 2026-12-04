@@ -26,11 +26,13 @@ function getPageTitle(section: NavSection): string {
 }
 
 const AuthenticatedWorkspace: React.FC = () => {
-  const { user, isLoading, isOfflineSession, needsReauth, reauthenticate, logout } = useAuth();
+  const { user, isLoading, isOfflineSession, needsReauth, reauthenticate, requireReauth, logout } =
+    useAuth();
   const [activeNav, setActiveNav] = useState<NavSection>('pos');
   const [activeShift, setActiveShift] = useState<ShiftRecord | null>(null);
   const [reauthPassword, setReauthPassword] = useState<string>('');
   const [reauthError, setReauthError] = useState<string | null>(null);
+  const [syncAuthWarning, setSyncAuthWarning] = useState<string | null>(null);
   const [isReauthenticating, setIsReauthenticating] = useState<boolean>(false);
 
   const offlineSync = useOfflineSync({
@@ -41,6 +43,13 @@ const AuthenticatedWorkspace: React.FC = () => {
         void offlineDb.local_active_shift.put({ key: 'current', shift: syncedShift });
       }
     }, []),
+    onAuthError: useCallback(
+      (_status: 401 | 403, message: string) => {
+        setSyncAuthWarning(message);
+        requireReauth();
+      },
+      [requireReauth]
+    ),
   });
 
   const syncActiveShift = useCallback(async () => {
@@ -101,6 +110,7 @@ const AuthenticatedWorkspace: React.FC = () => {
     try {
       await reauthenticate(reauthPassword);
       setReauthPassword('');
+      setSyncAuthWarning(null);
     } catch (err) {
       setReauthError(
         err instanceof Error && err.message ? err.message : 'Gagal memverifikasi ulang sesi.'
@@ -131,6 +141,8 @@ const AuthenticatedWorkspace: React.FC = () => {
       isOfflineSession={isOfflineSession}
       networkStatus={offlineSync.status}
       pendingSyncCount={offlineSync.pendingCount}
+      retryCount={offlineSync.retryCount}
+      syncError={offlineSync.syncError}
       onManualSync={() => void offlineSync.syncNow()}
       onSelectNav={setActiveNav}
       onLogout={logout}
@@ -144,10 +156,15 @@ const AuthenticatedWorkspace: React.FC = () => {
             <div className="flex items-start gap-2.5 text-sm font-semibold">
               <Lock className="w-5 h-5 shrink-0 text-[#D97706] mt-0.5" />
               <div>
-                <p>Koneksi kembali online — Autentikasi ulang diperlukan untuk sinkronisasi</p>
+                <p>
+                  {syncAuthWarning
+                    ? 'Sesi login habis — Login ulang diperlukan untuk sinkronisasi'
+                    : 'Koneksi kembali online — Autentikasi ulang diperlukan untuk sinkronisasi'}
+                </p>
                 <p className="text-xs font-medium text-[#92400E] mt-0.5">
-                  Anda masuk menggunakan sesi offline ({user.username}). Masukkan password untuk
-                  memperbarui token JWT sebelum mengirim antrean ke server.
+                  {syncAuthWarning ??
+                    `Anda masuk menggunakan sesi offline (${user.username}). Masukkan password untuk memperbarui token JWT sebelum mengirim antrean ke server.`}
+                  {' '}Antrean transaksi tetap tersimpan aman di perangkat.
                 </p>
               </div>
             </div>

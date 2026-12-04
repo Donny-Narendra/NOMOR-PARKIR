@@ -1,11 +1,13 @@
 import React from 'react';
 
-export type NetworkStatus = 'online' | 'offline' | 'syncing';
+export type NetworkStatus = 'online' | 'offline' | 'syncing' | 'retrying' | 'error';
 
 export interface NetworkStatusBadgeProps {
   status: NetworkStatus;
   pendingCount?: number; // Jumlah antrean transaksi di IndexedDB
-  onManualSync?: () => void; // Trigger opsional saat klik di mode offline/pending
+  retryCount?: number; // Jumlah percobaan retry backoff yang sedang berjalan
+  errorMessage?: string | null; // Pesan error ringkas untuk tooltip / aksesibilitas
+  onManualSync?: () => void; // Trigger opsional saat klik di mode offline/pending/retry/error
 }
 
 interface StatusVisualConfig {
@@ -37,6 +39,20 @@ const STATUS_CONFIG: Record<NetworkStatus, StatusVisualConfig> = {
     dotClass: 'bg-[#2563EB]',
     ariaLabel: 'Status jaringan: Sedang menyinkronkan data',
   },
+  retrying: {
+    label: 'Menunggu coba ulang...',
+    containerClass:
+      'bg-[#FEF3C7] text-[#92400E] border-[#D97706]/60',
+    dotClass: 'bg-[#D97706]',
+    ariaLabel: 'Status jaringan: Menunggu coba ulang sinkronisasi',
+  },
+  error: {
+    label: 'Gagal Sync • Klik Ulangi',
+    containerClass:
+      'bg-[#FEF2F2] text-[#991B1B] border-[#DC2626]/50',
+    dotClass: 'bg-[#DC2626]',
+    ariaLabel: 'Status jaringan: Gagal sinkronisasi',
+  },
 };
 
 /**
@@ -46,12 +62,18 @@ const STATUS_CONFIG: Record<NetworkStatus, StatusVisualConfig> = {
 export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
   status,
   pendingCount = 0,
+  retryCount = 0,
+  errorMessage = null,
   onManualSync,
 }) => {
   const safePendingCount = Math.max(0, Math.floor(pendingCount));
+  const safeRetryCount = Math.max(0, Math.floor(retryCount));
   const config = STATUS_CONFIG[status];
   const hasPending = safePendingCount > 0;
-  const isInteractive = Boolean(onManualSync) && (status === 'offline' || hasPending);
+  const isInteractive =
+    Boolean(onManualSync) &&
+    status !== 'syncing' &&
+    (status === 'offline' || status === 'retrying' || status === 'error' || hasPending);
 
   const renderLabel = (): React.ReactNode => {
     if (status === 'online' && !hasPending) {
@@ -82,6 +104,36 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
               <span>•</span>
               <span className="font-mono tabular-nums font-bold">{safePendingCount}</span>
               <span className="hidden sm:inline">Antrean</span>
+            </>
+          )}
+        </span>
+      );
+    }
+
+    if (status === 'retrying') {
+      return (
+        <span className="inline-flex items-center gap-1 sm:gap-1.5">
+          <span className="sm:hidden">Coba Ulang</span>
+          <span className="hidden sm:inline">{config.label}</span>
+          {hasPending && (
+            <>
+              <span>•</span>
+              <span className="font-mono tabular-nums font-bold">{safePendingCount}</span>
+            </>
+          )}
+        </span>
+      );
+    }
+
+    if (status === 'error') {
+      return (
+        <span className="inline-flex items-center gap-1 sm:gap-1.5">
+          <span className="sm:hidden">Gagal Sync</span>
+          <span className="hidden sm:inline">{config.label}</span>
+          {hasPending && (
+            <>
+              <span>•</span>
+              <span className="font-mono tabular-nums font-bold">{safePendingCount}</span>
             </>
           )}
         </span>
@@ -129,7 +181,7 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
       <span
         aria-hidden="true"
         className={`h-2.5 w-2.5 shrink-0 rounded-full ${config.dotClass} ${
-          status === 'online' ? 'animate-pulse' : ''
+          status === 'online' || status === 'retrying' ? 'animate-pulse' : ''
         }`}
       />
     );
@@ -142,9 +194,23 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
     config.containerClass,
   ].join(' ');
 
-  const computedAriaLabel = hasPending
-    ? `${config.ariaLabel}, ${safePendingCount} transaksi dalam antrean`
-    : config.ariaLabel;
+  const ariaDetails: string[] = [config.ariaLabel];
+  if (hasPending) {
+    ariaDetails.push(`${safePendingCount} transaksi dalam antrean`);
+  }
+  if (status === 'retrying' && safeRetryCount > 0) {
+    ariaDetails.push(`percobaan ke-${safeRetryCount}`);
+  }
+  if (errorMessage) {
+    ariaDetails.push(errorMessage);
+  }
+  const computedAriaLabel = ariaDetails.join(', ');
+
+  const buttonTitle =
+    errorMessage ??
+    (status === 'retrying'
+      ? `Menunggu coba ulang otomatis (percobaan ke-${safeRetryCount}). Klik untuk sinkronisasi sekarang.`
+      : 'Klik untuk mencoba sinkronisasi manual');
 
   if (isInteractive && onManualSync) {
     return (
@@ -152,7 +218,7 @@ export const NetworkStatusBadge: React.FC<NetworkStatusBadgeProps> = ({
         type="button"
         onClick={onManualSync}
         aria-label={`${computedAriaLabel}. Klik untuk sinkronisasi manual`}
-        title="Klik untuk mencoba sinkronisasi manual"
+        title={buttonTitle}
         className={`${baseClassName} cursor-pointer hover:brightness-95 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2`}
       >
         {indicatorElement}

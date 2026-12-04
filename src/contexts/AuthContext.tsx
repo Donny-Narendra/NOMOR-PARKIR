@@ -17,6 +17,7 @@ interface AuthContextValue {
   needsReauth: boolean;
   login: (payload: LoginPayload) => Promise<UserPublic>;
   reauthenticate: (password: string) => Promise<void>;
+  requireReauth: () => void;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -181,6 +182,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user]
   );
 
+  const requireReauth = useCallback((): void => {
+    setNeedsReauth(true);
+  }, []);
+
   const logout = useCallback(async (): Promise<void> => {
     try {
       if (navigator.onLine) {
@@ -205,6 +210,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         needsReauth,
         login,
         reauthenticate,
+        requireReauth,
         logout,
         refreshSession,
       }}
