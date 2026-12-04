@@ -37,6 +37,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     {
       sub: String(row.id),
       username: row.username,
+      full_name: row.full_name,
       role: row.role,
     },
     context.env.JWT_SECRET

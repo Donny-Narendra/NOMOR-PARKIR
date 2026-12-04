@@ -19,6 +19,7 @@ interface AppShellProps {
   activeNav: NavSection;
   pageTitle: string;
   activeShift: ShiftRecord | null;
+  isOfflineSession?: boolean;
   networkStatus: NetworkStatus;
   pendingSyncCount: number;
   onManualSync: () => void;
@@ -91,6 +92,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeNav,
   pageTitle,
   activeShift,
+  isOfflineSession = false,
   networkStatus,
   pendingSyncCount,
   onManualSync,
@@ -289,12 +291,20 @@ export const AppShell: React.FC<AppShellProps> = ({
             {activeShift ? (
               <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#EFF6FF] text-[#1E3A8A] border border-[#2563EB]/30 whitespace-nowrap shrink-0">
                 <span className="w-2 h-2 rounded-full bg-[#2563EB]" />
-                Shift #{activeShift.id} • {user.full_name}
+                {typeof activeShift.id === 'string'
+                  ? 'Shift Offline'
+                  : `Shift #${activeShift.id}`}{' '}
+                • {user.full_name}
               </span>
             ) : (
               <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#FEF3C7] text-[#78350F] border border-[#D97706]/40 whitespace-nowrap shrink-0">
                 <span className="w-2 h-2 rounded-full bg-[#D97706]" />
                 Belum Buka Shift
+              </span>
+            )}
+            {isOfflineSession && (
+              <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FEF3C7] text-[#78350F] border border-[#D97706]/40 whitespace-nowrap shrink-0">
+                Sesi Offline
               </span>
             )}
           </div>

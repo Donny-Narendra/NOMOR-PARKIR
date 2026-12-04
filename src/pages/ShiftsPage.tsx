@@ -7,12 +7,14 @@ import {
   PlayCircle,
   ShieldCheck,
 } from 'lucide-react';
+import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
-import type { ShiftRecord, ShiftStatus, UserPublic } from '../types/domain';
+import type { ShiftId, ShiftRecord, ShiftStatus, UserPublic } from '../types/domain';
 
 interface ShiftsPageProps {
   user: UserPublic;
   onActiveShiftChange: (shift: ShiftRecord | null) => void;
+  onQueueChanged?: () => Promise<void>;
 }
 
 type StatusFilter = 'ALL' | 'CLOSED' | 'VERIFIED';
@@ -47,7 +49,11 @@ function getStatusBadgeClass(status: ShiftStatus): string {
   }
 }
 
-export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChange }) => {
+export const ShiftsPage: React.FC<ShiftsPageProps> = ({
+  user,
+  onActiveShiftChange,
+  onQueueChanged,
+}) => {
   const canVerify = user.role === 'ADMIN' || user.role === 'PENGAWAS';
 
   const [activeShift, setActiveShift] = useState<ShiftRecord | null>(null);
@@ -69,12 +75,30 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
   // Filter Riwayat
   const [dateFilter, setDateFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
-  const [verifyingId, setVerifyingId] = useState<number | null>(null);
+  const [verifyingId, setVerifyingId] = useState<ShiftId | null>(null);
+
+  const loadFromLocalShiftCache = useCallback(async (): Promise<void> => {
+    const cached = await offlineDb.local_active_shift.get('current');
+    if (cached && cached.shift.user_id === user.id) {
+      setActiveShift(cached.shift);
+      onActiveShiftChange(cached.shift);
+      const expectedCashStr = String(cached.shift.expected_cash);
+      setActualCashInput((prev) => (prev === '' ? expectedCashStr : prev));
+    } else {
+      setActiveShift(null);
+      onActiveShiftChange(null);
+    }
+  }, [user.id, onActiveShiftChange]);
 
   const loadShifts = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
+      if (!navigator.onLine) {
+        await loadFromLocalShiftCache();
+        return;
+      }
+
       const data = await api.shifts.list({
         ...(dateFilter ? { date: dateFilter } : {}),
         ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
@@ -82,15 +106,31 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
       setActiveShift(data.activeShift);
       setShifts(data.shifts);
       onActiveShiftChange(data.activeShift);
-      if (data.activeShift && actualCashInput === '') {
-        setActualCashInput(String(data.activeShift.expected_cash));
+      if (data.activeShift) {
+        await offlineDb.local_active_shift.put({ key: 'current', shift: data.activeShift });
+        const expectedCashStr = String(data.activeShift.expected_cash);
+        setActualCashInput((prev) => (prev === '' ? expectedCashStr : prev));
+      } else {
+        const pendingShiftOpen = await offlineDb.sync_queue
+          .where('operation')
+          .equals('SHIFT_OPEN')
+          .count();
+        if (pendingShiftOpen === 0) {
+          await offlineDb.local_active_shift.delete('current');
+        } else {
+          await loadFromLocalShiftCache();
+        }
       }
     } catch (err) {
-      setErrorMessage(err instanceof ApiClientError ? err.message : 'Gagal memuat data shift.');
+      if (!(err instanceof ApiClientError)) {
+        await loadFromLocalShiftCache();
+      } else {
+        setErrorMessage(err.message);
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [dateFilter, statusFilter, onActiveShiftChange, actualCashInput]);
+  }, [dateFilter, statusFilter, onActiveShiftChange, loadFromLocalShiftCache]);
 
   useEffect(() => {
     void loadShifts();
@@ -107,16 +147,67 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
       return;
     }
 
+    const openShiftOffline = async (): Promise<void> => {
+      const offlineShiftId = crypto.randomUUID();
+      const openedAt = new Date().toISOString();
+      const offlineShift: ShiftRecord = {
+        id: offlineShiftId,
+        user_id: user.id,
+        user_full_name: user.full_name,
+        opened_at: openedAt,
+        closed_at: null,
+        opening_cash: openingCash,
+        expected_cash: openingCash,
+        actual_cash: null,
+        expected_qris: 0,
+        vip_count: 0,
+        status: 'OPEN',
+        verified_by: null,
+        verified_by_name: null,
+        notes: null,
+      };
+
+      await offlineDb.local_active_shift.put({ key: 'current', shift: offlineShift });
+      await offlineDb.sync_queue.add({
+        idempotencyKey: `shift-open:${offlineShiftId}`,
+        operation: 'SHIFT_OPEN',
+        payload: {
+          client_shift_id: offlineShiftId,
+          opening_cash: openingCash,
+          opened_at: openedAt,
+        },
+        createdAt: openedAt,
+      });
+      await onQueueChanged?.();
+
+      setActiveShift(offlineShift);
+      onActiveShiftChange(offlineShift);
+      setActualCashInput(String(openingCash));
+      setSuccessMessage(
+        'Mode Offline: Shift baru berhasil dibuka secara lokal dan masuk antrean sync.'
+      );
+    };
+
     setIsOpeningShift(true);
     try {
+      if (!navigator.onLine) {
+        await openShiftOffline();
+        return;
+      }
+
       const { shift } = await api.shifts.open({ opening_cash: openingCash });
+      await offlineDb.local_active_shift.put({ key: 'current', shift });
       setActiveShift(shift);
       onActiveShiftChange(shift);
       setActualCashInput(String(shift.expected_cash));
       setSuccessMessage('Shift baru berhasil dibuka. Pos parkir siap digunakan.');
       await loadShifts();
     } catch (err) {
-      setErrorMessage(err instanceof ApiClientError ? err.message : 'Gagal membuka shift.');
+      if (!(err instanceof ApiClientError)) {
+        await openShiftOffline();
+      } else {
+        setErrorMessage(err.message);
+      }
     } finally {
       setIsOpeningShift(false);
     }
@@ -127,6 +218,13 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
     if (!activeShift) return;
     setErrorMessage(null);
     setSuccessMessage(null);
+
+    if (typeof activeShift.id === 'string') {
+      setErrorMessage(
+        'Shift ini dibuka saat offline. Hubungkan internet agar shift tersinkronisasi terlebih dahulu sebelum menutup shift.'
+      );
+      return;
+    }
 
     const actualCash = Number.parseInt(actualCashInput, 10);
     if (!Number.isFinite(actualCash) || actualCash < 0) {
@@ -140,6 +238,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
         actual_cash: actualCash,
         ...(closeNotes.trim() ? { notes: closeNotes.trim() } : {}),
       });
+      await offlineDb.local_active_shift.delete('current');
       setIsClosePanelOpen(false);
       setCloseNotes('');
       setActualCashInput('');
@@ -152,7 +251,8 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
     }
   };
 
-  const handleVerifyShift = async (shiftId: number): Promise<void> => {
+  const handleVerifyShift = async (shiftId: ShiftId): Promise<void> => {
+    if (typeof shiftId !== 'number') return;
     setErrorMessage(null);
     setSuccessMessage(null);
     setVerifyingId(shiftId);
@@ -328,7 +428,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({ user, onActiveShiftChang
               </p>
             </div>
             <span className="text-xs font-mono-tabular font-semibold text-[#475569]">
-              Shift #{activeShift.id}
+              {typeof activeShift.id === 'string' ? 'Shift Offline' : `Shift #${activeShift.id}`}
             </span>
           </div>
 

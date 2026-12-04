@@ -50,6 +50,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const closedAt = new Date().toISOString();
   let totalVehicles = 0;
   let totalRevenue = 0;
+  const statements: D1PreparedStatement[] = [];
 
   for (const row of aggregates.results) {
     const vehicles = row.total_vehicles ?? 0;
@@ -62,23 +63,23 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     totalVehicles += vehicles;
     totalRevenue += cashAmount + qrisAmount;
 
-    await context.env.DB.prepare(
-      `INSERT INTO monthly_summaries (
-         billing_month, vehicle_type_id, total_vehicles,
-         total_cash_count, total_cash_amount,
-         total_qris_count, total_qris_amount,
-         total_vip_count, closed_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (billing_month, vehicle_type_id) DO UPDATE SET
-         total_vehicles = excluded.total_vehicles,
-         total_cash_count = excluded.total_cash_count,
-         total_cash_amount = excluded.total_cash_amount,
-         total_qris_count = excluded.total_qris_count,
-         total_qris_amount = excluded.total_qris_amount,
-         total_vip_count = excluded.total_vip_count,
-         closed_at = excluded.closed_at`
-    )
-      .bind(
+    statements.push(
+      context.env.DB.prepare(
+        `INSERT INTO monthly_summaries (
+           billing_month, vehicle_type_id, total_vehicles,
+           total_cash_count, total_cash_amount,
+           total_qris_count, total_qris_amount,
+           total_vip_count, closed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (billing_month, vehicle_type_id) DO UPDATE SET
+           total_vehicles = excluded.total_vehicles,
+           total_cash_count = excluded.total_cash_count,
+           total_cash_amount = excluded.total_cash_amount,
+           total_qris_count = excluded.total_qris_count,
+           total_qris_amount = excluded.total_qris_amount,
+           total_vip_count = excluded.total_vip_count,
+           closed_at = excluded.closed_at`
+      ).bind(
         billingMonth,
         row.vehicle_type_id,
         vehicles,
@@ -89,7 +90,11 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         vipCount,
         closedAt
       )
-      .run();
+    );
+  }
+
+  if (statements.length > 0) {
+    await context.env.DB.batch(statements);
   }
 
   const responseBody: RollupResponse = {

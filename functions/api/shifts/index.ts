@@ -75,8 +75,8 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
   const bindings: string[] = [];
 
   if (/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
-    whereClauses.push('substr(s.opened_at, 1, 10) = ?');
-    bindings.push(dateParam);
+    whereClauses.push('s.opened_at >= ? AND s.opened_at <= ?');
+    bindings.push(`${dateParam}T00:00:00.000Z`, `${dateParam}T23:59:59.999Z`);
   }
 
   if (statusParam === 'OPEN' || statusParam === 'CLOSED' || statusParam === 'VERIFIED') {
@@ -85,7 +85,7 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
   }
 
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-  const listSql = `${BASE_SHIFT_SELECT} ${whereSql} ORDER BY s.id DESC LIMIT 100`;
+  const listSql = `${BASE_SHIFT_SELECT} ${whereSql} ORDER BY s.id DESC LIMIT 50`;
 
   const stmt = context.env.DB.prepare(listSql);
   const listResult =
@@ -102,7 +102,11 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
   const activeShift = activeRow ? await computeLiveShiftTotals(context.env.DB, activeRow) : null;
 
   const shifts = await Promise.all(
-    listResult.results.map((row) => computeLiveShiftTotals(context.env.DB, row))
+    listResult.results.map((row) =>
+      activeShift && row.id === activeShift.id
+        ? Promise.resolve(activeShift)
+        : computeLiveShiftTotals(context.env.DB, row)
+    )
   );
 
   return jsonResponse({ activeShift, shifts }, 200);

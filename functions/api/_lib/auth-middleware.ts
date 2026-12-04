@@ -1,4 +1,4 @@
-import type { UserPublic, UserRole } from '../../../src/types/domain';
+import type { UserRole } from '../../../src/types/domain';
 import { parseCookie, SESSION_COOKIE_NAME, verifySessionToken } from './jwt';
 import { errorResponse, type ApiContext, type AuthenticatedUser } from './types';
 
@@ -25,13 +25,14 @@ export async function getAuthenticatedUser(
     return null;
   }
 
-  const row = await context.env.DB.prepare(
-    'SELECT id, username, full_name, role, is_active, created_at FROM users WHERE id = ? AND is_active = 1 LIMIT 1'
-  )
-    .bind(userId)
-    .first<UserPublic>();
-
-  return row ?? null;
+  return {
+    id: userId,
+    username: claims.username,
+    full_name: claims.full_name,
+    role: claims.role,
+    is_active: 1,
+    created_at: '',
+  };
 }
 
 export async function requireRoles(

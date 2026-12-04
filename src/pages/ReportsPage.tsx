@@ -90,6 +90,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
     new Date().toISOString().slice(0, 7)
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState<string>('');
   const [methodFilter, setMethodFilter] = useState<PaymentMethod | ''>('');
   const [page, setPage] = useState<number>(1);
@@ -103,6 +104,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
   const [isRunningRollup, setIsRunningRollup] = useState<boolean>(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
 
+  useEffect(() => {
+    const timerId = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 400);
+    return () => window.clearTimeout(timerId);
+  }, [searchQuery]);
+
   const loadDashboard = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
@@ -110,7 +118,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
       const parsedVehicleId = vehicleTypeFilter ? Number.parseInt(vehicleTypeFilter, 10) : 0;
       const data = await api.reports.dashboard({
         month: selectedMonth,
-        ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
+        ...(debouncedSearch ? { q: debouncedSearch } : {}),
         ...(parsedVehicleId > 0 ? { vehicle_type_id: parsedVehicleId } : {}),
         ...(methodFilter ? { payment_method: methodFilter } : {}),
         page,
@@ -124,7 +132,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedMonth, searchQuery, vehicleTypeFilter, methodFilter, page]);
+  }, [selectedMonth, debouncedSearch, vehicleTypeFilter, methodFilter, page]);
 
   useEffect(() => {
     void loadDashboard();
@@ -485,7 +493,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Cari Plat / No. Karcis..."
+                placeholder="Cari awalan Plat / No. Karcis..."
                 className="min-h-[44px] w-full pl-9 pr-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
               />
             </div>

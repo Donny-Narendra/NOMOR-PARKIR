@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -6,6 +6,7 @@ import {
   Crown,
   Printer,
   QrCode,
+  RefreshCw,
   Search,
   Ticket,
   X,
@@ -13,6 +14,8 @@ import {
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
+import type { EscPosTicketPayload } from '../utils/escposBuilder';
+import { printViaRawBT } from '../utils/rawbtPrinter';
 import type {
   ParkingTransaction,
   PaymentMethod,
@@ -74,9 +77,22 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [mobileTab, setMobileTab] = useState<'entry' | 'exit'>('entry');
   const [isMobilePaymentOpen, setIsMobilePaymentOpen] = useState<boolean>(false);
 
+  const [lastCompletedExit, setLastCompletedExit] = useState<EscPosTicketPayload | null>(null);
+  const [isPrintingExit, setIsPrintingExit] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const loadFromOfflineCache = useCallback(async (query?: string): Promise<void> => {
+  const dispatchTicketPrint = async (
+    ticket: EscPosTicketPayload
+  ): Promise<{ ok: boolean; message: string }> => {
+    const printerConfig = loadPrinterConfig();
+    if (printerConfig.mode === 'RAWBT') {
+      const res = printViaRawBT(ticket, printerConfig);
+      return { ok: res.ok, message: res.message };
+    }
+    return printParkingTicket(ticket, printerConfig);
+  };
+
+  const loadFromOfflineCache = useCallback(async (): Promise<void> => {
     const cachedVehicles = await offlineDb.cached_vehicles
       .filter((v) => v.is_active === 1)
       .sortBy('shortcut_key');
@@ -86,15 +102,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       return cachedVehicles[1]?.id ?? cachedVehicles[0]?.id ?? null;
     });
 
-    let parked = await offlineDb.local_parked.orderBy('entry_time').reverse().toArray();
-    if (query && query.trim().length > 0) {
-      const upper = query.trim().toUpperCase();
-      parked = parked.filter(
-        (tx) =>
-          tx.ticket_number.toUpperCase().includes(upper) ||
-          tx.plate_number.toUpperCase().includes(upper)
-      );
-    }
+    const parked = await offlineDb.local_parked.orderBy('entry_time').reverse().toArray();
     setParkedList(parked);
     setSelectedExitTx((prev) => {
       if (prev && parked.some((tx) => tx.id === prev.id)) return prev;
@@ -154,31 +162,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   }, [lastSyncAt, isOnline, loadInitialData]);
 
-  const handleSearch = useCallback(
-    async (query: string): Promise<void> => {
-      setIsLoadingParked(true);
-      try {
-        if (!navigator.onLine) {
-          await loadFromOfflineCache(query);
-          return;
-        }
-        const res = await api.parking.active(query);
-        setParkedList(res.transactions);
-      } catch (err) {
-        if (!(err instanceof ApiClientError)) {
-          await loadFromOfflineCache(query);
-        } else {
-          setFeedback({
-            ok: false,
-            text: err.message,
-          });
-        }
-      } finally {
-        setIsLoadingParked(false);
-      }
-    },
-    [loadFromOfflineCache]
-  );
+  const filteredParkedList = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    if (!q) return parkedList;
+    return parkedList.filter(
+      (tx) =>
+        tx.ticket_number.toUpperCase().includes(q) ||
+        tx.plate_number.toUpperCase().includes(q)
+    );
+  }, [parkedList, searchQuery]);
 
   // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
   useEffect(() => {
@@ -283,20 +275,19 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setPlateNumber('');
       setParkedList((prev) => [offlineTx, ...prev]);
       setSelectedExitTx((prev) => prev ?? offlineTx);
+      setLastCompletedExit(null);
 
-      const printRes = await printParkingTicket(
-        {
-          ticketNumber: offlineTx.ticket_number,
-          plateNumber: offlineTx.plate_number,
-          vehicleName: offlineTx.vehicle_name,
-          entryTimeFormatted: formatTimeWib(offlineTx.entry_time),
-          amount: offlineTx.flat_rate,
-        },
-        loadPrinterConfig()
-      );
+      const printRes = await dispatchTicketPrint({
+        ticketNumber: offlineTx.ticket_number,
+        plateNumber: offlineTx.plate_number,
+        vehicleName: offlineTx.vehicle_name,
+        entryTimeFormatted: formatTimeWib(offlineTx.entry_time),
+        amount: offlineTx.flat_rate,
+        receiptType: 'ENTRY',
+      });
 
       setFeedback({
-        ok: true,
+        ok: printRes.ok,
         text: `Mode Offline: Karcis ${offlineTx.ticket_number} (${offlineTx.plate_number}) masuk antrean sync. ${printRes.message}`,
       });
       plateInputRef.current?.focus();
@@ -318,20 +309,19 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setPlateNumber('');
       setParkedList((prev) => [transaction, ...prev]);
       setSelectedExitTx((prev) => prev ?? transaction);
+      setLastCompletedExit(null);
 
-      const printRes = await printParkingTicket(
-        {
-          ticketNumber: transaction.ticket_number,
-          plateNumber: transaction.plate_number,
-          vehicleName: transaction.vehicle_name,
-          entryTimeFormatted: formatTimeWib(transaction.entry_time),
-          amount: transaction.flat_rate,
-        },
-        loadPrinterConfig()
-      );
+      const printRes = await dispatchTicketPrint({
+        ticketNumber: transaction.ticket_number,
+        plateNumber: transaction.plate_number,
+        vehicleName: transaction.vehicle_name,
+        entryTimeFormatted: formatTimeWib(transaction.entry_time),
+        amount: transaction.flat_rate,
+        receiptType: 'ENTRY',
+      });
 
       setFeedback({
-        ok: true,
+        ok: printRes.ok,
         text: `Karcis ${transaction.ticket_number} (${transaction.plate_number}) tercatat. ${printRes.message}`,
       });
       plateInputRef.current?.focus();
@@ -391,6 +381,18 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setSelectedExitTx(remaining[0] ?? null);
       setVipReason('');
       setIsMobilePaymentOpen(false);
+      setLastCompletedExit({
+        ticketNumber: selectedExitTx.ticket_number,
+        plateNumber: selectedExitTx.plate_number,
+        vehicleName: selectedExitTx.vehicle_name,
+        entryTimeFormatted: formatTimeWib(selectedExitTx.entry_time),
+        exitTimeFormatted: formatTimeWib(exitTime),
+        amount: paymentMethod === 'VIP' ? 0 : selectedExitTx.flat_rate,
+        paymentMethod,
+        isVip: paymentMethod === 'VIP',
+        vipReason: paymentMethod === 'VIP' ? vipReason : null,
+        receiptType: 'EXIT',
+      });
 
       setFeedback({
         ok: true,
@@ -422,6 +424,18 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setSelectedExitTx(remaining[0] ?? null);
       setVipReason('');
       setIsMobilePaymentOpen(false);
+      setLastCompletedExit({
+        ticketNumber: res.transaction.ticket_number,
+        plateNumber: res.transaction.plate_number,
+        vehicleName: res.transaction.vehicle_name,
+        entryTimeFormatted: formatTimeWib(res.transaction.entry_time),
+        exitTimeFormatted: formatTimeWib(res.transaction.exit_time ?? new Date().toISOString()),
+        amount: res.transaction.amount,
+        paymentMethod: res.transaction.payment_method ?? paymentMethod,
+        isVip: res.transaction.is_vip === 1 || res.transaction.payment_method === 'VIP',
+        vipReason: res.transaction.vip_reason,
+        receiptType: 'EXIT',
+      });
 
       setFeedback({
         ok: true,
@@ -454,6 +468,20 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const handleSelectExitVehicle = (tx: ParkingTransaction): void => {
     setSelectedExitTx(tx);
     setIsMobilePaymentOpen(true);
+  };
+
+  const handlePrintExitReceipt = async (): Promise<void> => {
+    if (!lastCompletedExit) return;
+    setIsPrintingExit(true);
+    try {
+      const printRes = await dispatchTicketPrint(lastCompletedExit);
+      setFeedback({
+        ok: printRes.ok,
+        text: printRes.message,
+      });
+    } finally {
+      setIsPrintingExit(false);
+    }
   };
 
   const renderPaymentCardBody = (): React.ReactNode => {
@@ -593,18 +621,32 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       {feedback && (
         <div
           role="status"
-          className={`p-3.5 rounded-lg border text-sm font-semibold flex items-center gap-2.5 ${
+          className={`p-3.5 rounded-lg border text-sm font-semibold flex flex-wrap items-center justify-between gap-3 ${
             feedback.ok
               ? 'border-[#16A34A]/40 bg-[#DCFCE7] text-[#14532D]'
               : 'border-[#DC2626]/40 bg-[#FEF2F2] text-[#991B1B]'
           }`}
         >
-          {feedback.ok ? (
-            <CheckCircle2 className="w-5 h-5 shrink-0 text-[#16A34A]" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 shrink-0 text-[#DC2626]" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            {feedback.ok ? (
+              <CheckCircle2 className="w-5 h-5 shrink-0 text-[#16A34A]" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 shrink-0 text-[#DC2626]" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+
+          {lastCompletedExit && (
+            <button
+              type="button"
+              disabled={isPrintingExit}
+              onClick={() => void handlePrintExitReceipt()}
+              className="min-h-[38px] px-3.5 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-60"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{isPrintingExit ? 'Mencetak...' : 'Cetak Struk Keluar'}</span>
+            </button>
           )}
-          <span>{feedback.text}</span>
         </div>
       )}
 
@@ -740,9 +782,22 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             <h2 className="font-headline text-base font-bold text-[#0F172A]">
               Kendaraan Keluar &amp; Pembayaran (Exit)
             </h2>
-            <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1E3A8A] font-mono-tabular text-xs font-bold">
-              {parkedList.length} SEDANG PARKIR
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1E3A8A] font-mono-tabular text-xs font-bold">
+                {parkedList.length} SEDANG PARKIR
+              </span>
+              <button
+                type="button"
+                disabled={isLoadingParked}
+                onClick={() => void loadInitialData()}
+                title="Muat ulang daftar kendaraan parkir"
+                aria-label="Muat ulang daftar kendaraan parkir"
+                className="min-h-[36px] px-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingParked ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            </div>
           </div>
 
           <div className="p-4 sm:p-6 space-y-5">
@@ -754,11 +809,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 id="searchExitInput"
                 type="text"
                 value={searchQuery}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSearchQuery(val);
-                  void handleSearch(val);
-                }}
+                onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari Nomor Karcis atau Plat Nomor..."
                 className="w-full min-h-[48px] pl-11 pr-14 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
               />
@@ -773,12 +824,12 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 <div className="p-6 text-center text-sm text-[#475569] border border-[#E2E8F0] rounded-lg">
                   Memuat kendaraan sedang parkir...
                 </div>
-              ) : parkedList.length === 0 ? (
+              ) : filteredParkedList.length === 0 ? (
                 <div className="p-6 text-center text-sm text-[#475569] border border-[#E2E8F0] rounded-lg">
                   Tidak ada kendaraan berstatus SEDANG PARKIR.
                 </div>
               ) : (
-                parkedList.map((tx) => {
+                filteredParkedList.map((tx) => {
                   const isPicked = selectedExitTx?.id === tx.id;
                   return (
                     <div
@@ -839,14 +890,14 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                           Memuat kendaraan sedang parkir...
                         </td>
                       </tr>
-                    ) : parkedList.length === 0 ? (
+                    ) : filteredParkedList.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-6 px-4 text-center text-[#475569]">
                           Tidak ada kendaraan berstatus SEDANG PARKIR.
                         </td>
                       </tr>
                     ) : (
-                      parkedList.map((tx) => {
+                      filteredParkedList.map((tx) => {
                         const isPicked = selectedExitTx?.id === tx.id;
                         return (
                           <tr

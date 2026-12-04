@@ -4,6 +4,8 @@ import {
   formatRupiahPlain,
   type PrintableTicketData,
 } from './thermalEscPos';
+import type { EscPosTicketPayload } from '../utils/escposBuilder';
+import { printViaRawBT } from '../utils/rawbtPrinter';
 
 const STORAGE_KEY = 'nomor_parkir_printer_config';
 
@@ -160,13 +162,20 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_PRINTER_CONFIG;
-    const parsed = JSON.parse(raw) as Partial<ThermalPrinterConfig> & { mode?: string };
+    const parsed = JSON.parse(raw) as {
+      mode?: string;
+      paperWidth?: string;
+      venueName?: string;
+      footerMessage?: string;
+    };
 
     let resolvedMode: PrinterPrintMode = 'webusb';
     if (parsed.mode === 'bluetooth') {
       resolvedMode = 'bluetooth';
     } else if (parsed.mode === 'browser_kiosk') {
       resolvedMode = 'browser_kiosk';
+    } else if (parsed.mode === 'RAWBT' || parsed.mode === 'rawbt') {
+      resolvedMode = 'RAWBT';
     }
 
     return {
@@ -355,6 +364,14 @@ export async function connectPrinterDevice(
   if (mode === 'bluetooth') {
     return connectBluetoothPrinter();
   }
+  if (mode === 'RAWBT') {
+    return {
+      ok: true,
+      label: 'RawBT Android Bridge',
+      message:
+        'Mode RawBT tidak memerlukan pairing browser — pastikan aplikasi RawBT terpasang dan printer Bluetooth sudah dipasangkan di HP Android.',
+    };
+  }
   return {
     ok: true,
     label: 'Browser Print / Driver OS',
@@ -520,9 +537,13 @@ async function printViaBluetooth(
 }
 
 export async function printParkingTicket(
-  ticket: PrintableTicketData,
+  ticket: EscPosTicketPayload | PrintableTicketData,
   config: ThermalPrinterConfig = loadPrinterConfig()
 ): Promise<{ ok: boolean; message: string }> {
+  if (config.mode === 'RAWBT') {
+    const res = printViaRawBT(ticket, config);
+    return { ok: res.ok, message: res.message };
+  }
   if (config.mode === 'browser_kiosk') {
     return printViaBrowserKiosk(ticket, config);
   }

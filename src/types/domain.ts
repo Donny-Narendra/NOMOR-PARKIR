@@ -52,9 +52,10 @@ export interface UpdateUserPayload {
 }
 
 export type ShiftStatus = 'OPEN' | 'CLOSED' | 'VERIFIED';
+export type ShiftId = number | string;
 
 export interface ShiftRecord {
-  id: number;
+  id: ShiftId;
   user_id: number;
   user_full_name: string;
   opened_at: string;
@@ -92,8 +93,8 @@ export interface ParkingTransaction {
   shortcut_key: string;
   entry_time: string;
   exit_time: string | null;
-  entry_shift_id: number;
-  exit_shift_id: number | null;
+  entry_shift_id: ShiftId;
+  exit_shift_id: ShiftId | null;
   status: ParkingStatus;
   payment_method: PaymentMethod | null;
   amount: number;
@@ -115,7 +116,7 @@ export interface ParkingExitPayload {
   vip_reason?: string;
 }
 
-export type PrinterPrintMode = 'webusb' | 'bluetooth' | 'browser_kiosk';
+export type PrinterPrintMode = 'webusb' | 'bluetooth' | 'browser_kiosk' | 'RAWBT';
 export type PrinterPaperWidth = '58mm' | '80mm';
 
 export interface ThermalPrinterConfig {
@@ -125,7 +126,13 @@ export interface ThermalPrinterConfig {
   footerMessage: string;
 }
 
-export type SyncOperationType = 'PARKING_ENTRY' | 'PARKING_EXIT';
+export type SyncOperationType = 'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT';
+
+export interface ShiftOpenSyncPayload {
+  client_shift_id: string;
+  opening_cash: number;
+  opened_at: string;
+}
 
 export interface ParkingEntrySyncPayload {
   id: string;
@@ -133,19 +140,26 @@ export interface ParkingEntrySyncPayload {
   plate_number: string;
   vehicle_type_id: number;
   entry_time: string;
-  entry_shift_id: number;
+  entry_shift_id: ShiftId;
   billing_month: string;
 }
 
 export interface ParkingExitSyncPayload {
   transaction_id: string;
   exit_time: string;
-  exit_shift_id: number;
+  exit_shift_id: ShiftId;
   payment_method: PaymentMethod;
   vip_reason?: string;
 }
 
 export type SyncQueueItem =
+  | {
+      localId?: number;
+      idempotencyKey: string;
+      operation: 'SHIFT_OPEN';
+      payload: ShiftOpenSyncPayload;
+      createdAt: string;
+    }
   | {
       localId?: number;
       idempotencyKey: string;

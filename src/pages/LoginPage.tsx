@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Lock, ParkingSquare, User } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, Eye, EyeOff, Lock, ParkingSquare, User, WifiOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { ApiClientError } from '../lib/api';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -10,6 +9,21 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const handleOnline = (): void => setIsOnline(true);
+    const handleOffline = (): void => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -25,7 +39,7 @@ export const LoginPage: React.FC = () => {
     try {
       await login({ username: trimmedUsername, password });
     } catch (err) {
-      if (err instanceof ApiClientError) {
+      if (err instanceof Error && err.message) {
         setErrorMessage(err.message);
       } else {
         setErrorMessage('Gagal terhubung ke server pos parkir. Periksa koneksi.');
@@ -49,6 +63,19 @@ export const LoginPage: React.FC = () => {
             </h1>
             <p className="text-sm text-[#475569] mt-1">Sistem Manajemen Parkir Wisata</p>
           </div>
+
+          {!isOnline && (
+            <div
+              role="status"
+              className="mb-5 p-3.5 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] text-xs font-semibold flex items-start gap-2.5"
+            >
+              <WifiOff className="w-4 h-4 shrink-0 text-[#D97706] mt-0.5" />
+              <span>
+                Mode Offline Aktif — Login diverifikasi menggunakan data lokal untuk akun yang pernah
+                masuk di perangkat ini.
+              </span>
+            </div>
+          )}
 
           {errorMessage && (
             <div
@@ -125,8 +152,12 @@ export const LoginPage: React.FC = () => {
           {/* Footer Card */}
           <div className="mt-7 pt-5 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#475569]">
             <div className="inline-flex items-center gap-2 font-medium">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
-              <span>Mode Offline-Ready Aktif</span>
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  isOnline ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                }`}
+              />
+              <span>{isOnline ? 'Mode Offline-Ready Aktif' : 'Offline • Verifikasi Lokal'}</span>
             </div>
             <span className="font-mono-tabular font-semibold text-[#0F172A]">v1.0</span>
           </div>

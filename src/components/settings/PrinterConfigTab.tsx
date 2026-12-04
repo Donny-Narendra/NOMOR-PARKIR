@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Bluetooth, CheckCircle2, Link2, Monitor, Printer, Save, Unplug, Usb } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bluetooth,
+  CheckCircle2,
+  Link2,
+  Monitor,
+  Printer,
+  Save,
+  Smartphone,
+  Unplug,
+  Usb,
+} from 'lucide-react';
 import {
   connectPrinterDevice,
   disconnectPrinterDevice,
@@ -10,6 +21,7 @@ import {
   type ConnectedPrinterStatus,
 } from '../../lib/printer';
 import { formatRupiahPlain, type PrintableTicketData } from '../../lib/thermalEscPos';
+import { isAndroidDevice } from '../../utils/rawbtPrinter';
 import type { PrinterPaperWidth, PrinterPrintMode, ThermalPrinterConfig } from '../../types/domain';
 
 const SAMPLE_TICKET: PrintableTicketData = {
@@ -83,6 +95,8 @@ export const PrinterConfigTab: React.FC = () => {
   };
 
   const isDirectMode = config.mode === 'webusb' || config.mode === 'bluetooth';
+  const isRawBtMode = config.mode === 'RAWBT';
+  const isAndroid = isAndroidDevice();
   const activeDeviceLabel =
     config.mode === 'webusb'
       ? connStatus.usbLabel
@@ -205,8 +219,59 @@ export const PrinterConfigTab: React.FC = () => {
                   </div>
                 </div>
               </label>
+
+              <label
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
+                  config.mode === 'RAWBT'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="printer-mode"
+                  value="RAWBT"
+                  checked={config.mode === 'RAWBT'}
+                  onChange={() => setMode('RAWBT')}
+                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <div>
+                  <div className="text-sm font-semibold text-[#0F172A]">
+                    Bluetooth Android (RawBT 1-Klik)
+                  </div>
+                  <div className="text-xs text-[#475569]">
+                    Wajib install aplikasi RawBT di HP Android &amp; pasangkan printer Bluetooth
+                  </div>
+                </div>
+              </label>
             </div>
           </div>
+
+          {/* Info Panel Mode RawBT */}
+          {isRawBtMode && (
+            <div className="space-y-2.5">
+              <div className="p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] text-xs text-[#1E3A8A] leading-relaxed">
+                <p className="font-bold text-sm text-[#0F172A] mb-1">
+                  Cetak Instan 1-Klik Offline (RawBT ESC/POS)
+                </p>
+                <p>
+                  Mendukung printer thermal Bluetooth Classic/SPP &amp; BLE (58mm/80mm) di HP
+                  Android tanpa dialog Browser Print dan bekerja 100% offline melalui jembatan{' '}
+                  <code className="font-mono-tabular font-semibold">rawbt:base64</code>.
+                </p>
+              </div>
+              {!isAndroid && (
+                <div className="p-3.5 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-xs text-[#78350F] flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706] mt-0.5" />
+                  <span>
+                    Perangkat ini terdeteksi bukan HP Android. Anda tetap dapat menyimpan preferensi
+                    ini, namun eksekusi cetak RawBT hanya aktif saat dibuka di HP Android.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Panel Hubungkan Perangkat untuk WebUSB / Bluetooth */}
           {isDirectMode && (

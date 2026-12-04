@@ -127,15 +127,10 @@ export const api = {
       }),
   },
   parking: {
-    active: (q?: string): Promise<{ transactions: ParkingTransaction[] }> => {
-      const search = new URLSearchParams();
-      if (q && q.trim().length > 0) search.set('q', q.trim());
-      const qs = search.toString();
-      return requestJson<{ transactions: ParkingTransaction[] }>(
-        `/api/parking/active${qs ? `?${qs}` : ''}`,
-        { method: 'GET' }
-      );
-    },
+    active: (): Promise<{ transactions: ParkingTransaction[] }> =>
+      requestJson<{ transactions: ParkingTransaction[] }>('/api/parking/active', {
+        method: 'GET',
+      }),
     entry: (payload: ParkingEntryPayload): Promise<{ transaction: ParkingTransaction }> =>
       requestJson<{ transaction: ParkingTransaction }>('/api/parking/entry', {
         method: 'POST',

@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Lock } from 'lucide-react';
 import { AppShell, type NavSection } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { offlineDb } from './db/offlineDb';
 import { useOfflineSync } from './hooks/useOfflineSync';
-import { api } from './lib/api';
+import { api, ApiClientError } from './lib/api';
 import { LoginPage } from './pages/LoginPage';
 import { PosWorkspacePage } from './pages/PosWorkspacePage';
 import { ReportsPage } from './pages/ReportsPage';
@@ -24,15 +26,19 @@ function getPageTitle(section: NavSection): string {
 }
 
 const AuthenticatedWorkspace: React.FC = () => {
-  const { user, isLoading, logout } = useAuth();
+  const { user, isLoading, isOfflineSession, needsReauth, reauthenticate, logout } = useAuth();
   const [activeNav, setActiveNav] = useState<NavSection>('pos');
   const [activeShift, setActiveShift] = useState<ShiftRecord | null>(null);
+  const [reauthPassword, setReauthPassword] = useState<string>('');
+  const [reauthError, setReauthError] = useState<string | null>(null);
+  const [isReauthenticating, setIsReauthenticating] = useState<boolean>(false);
 
   const offlineSync = useOfflineSync({
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !needsReauth,
     onActiveShiftSynced: useCallback((syncedShift: ShiftRecord | null) => {
       if (syncedShift) {
         setActiveShift(syncedShift);
+        void offlineDb.local_active_shift.put({ key: 'current', shift: syncedShift });
       }
     }, []),
   });
@@ -42,17 +48,67 @@ const AuthenticatedWorkspace: React.FC = () => {
       setActiveShift(null);
       return;
     }
+
+    const loadCachedShift = async (): Promise<void> => {
+      const cached = await offlineDb.local_active_shift.get('current');
+      if (cached && cached.shift.user_id === user.id) {
+        setActiveShift(cached.shift);
+      } else {
+        setActiveShift(null);
+      }
+    };
+
+    if (!navigator.onLine || needsReauth) {
+      await loadCachedShift();
+      return;
+    }
+
     try {
       const data = await api.shifts.list();
       setActiveShift(data.activeShift);
-    } catch {
-      // Keep last known activeShift if temporarily offline
+      if (data.activeShift) {
+        await offlineDb.local_active_shift.put({ key: 'current', shift: data.activeShift });
+      } else {
+        const pendingShiftOpen = await offlineDb.sync_queue
+          .where('operation')
+          .equals('SHIFT_OPEN')
+          .count();
+        if (pendingShiftOpen === 0) {
+          await offlineDb.local_active_shift.delete('current');
+        } else {
+          await loadCachedShift();
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        await loadCachedShift();
+      }
     }
-  }, [user]);
+  }, [user, needsReauth]);
 
   useEffect(() => {
     void syncActiveShift();
   }, [syncActiveShift]);
+
+  const handleReauthSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
+    e.preventDefault();
+    if (!reauthPassword) {
+      setReauthError('Masukkan password akun Anda.');
+      return;
+    }
+    setReauthError(null);
+    setIsReauthenticating(true);
+    try {
+      await reauthenticate(reauthPassword);
+      setReauthPassword('');
+    } catch (err) {
+      setReauthError(
+        err instanceof Error && err.message ? err.message : 'Gagal memverifikasi ulang sesi.'
+      );
+    } finally {
+      setIsReauthenticating(false);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -72,12 +128,60 @@ const AuthenticatedWorkspace: React.FC = () => {
       activeNav={activeNav}
       pageTitle={getPageTitle(activeNav)}
       activeShift={activeShift}
+      isOfflineSession={isOfflineSession}
       networkStatus={offlineSync.status}
       pendingSyncCount={offlineSync.pendingCount}
       onManualSync={() => void offlineSync.syncNow()}
       onSelectNav={setActiveNav}
       onLogout={logout}
     >
+      {needsReauth && (
+        <div
+          role="alert"
+          className="mb-5 p-4 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-2.5 text-sm font-semibold">
+              <Lock className="w-5 h-5 shrink-0 text-[#D97706] mt-0.5" />
+              <div>
+                <p>Koneksi kembali online — Autentikasi ulang diperlukan untuk sinkronisasi</p>
+                <p className="text-xs font-medium text-[#92400E] mt-0.5">
+                  Anda masuk menggunakan sesi offline ({user.username}). Masukkan password untuk
+                  memperbarui token JWT sebelum mengirim antrean ke server.
+                </p>
+              </div>
+            </div>
+
+            <form
+              className="flex flex-wrap items-center gap-2 w-full sm:w-auto"
+              onSubmit={(e) => void handleReauthSubmit(e)}
+            >
+              <input
+                type="password"
+                value={reauthPassword}
+                onChange={(e) => setReauthPassword(e.target.value)}
+                placeholder="Password akun..."
+                aria-label="Password untuk autentikasi ulang"
+                className="min-h-[40px] flex-1 sm:w-48 px-3 rounded-lg border border-[#D97706]/50 bg-[#FFFFFF] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+              />
+              <button
+                type="submit"
+                disabled={isReauthenticating}
+                className="min-h-[40px] px-4 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-bold transition-colors disabled:opacity-60"
+              >
+                {isReauthenticating ? 'Memverifikasi...' : 'Sinkronkan Sesi'}
+              </button>
+            </form>
+          </div>
+
+          {reauthError && (
+            <p className="text-xs font-bold text-[#991B1B] bg-[#FEF2F2] border border-[#DC2626]/40 rounded px-3 py-2">
+              {reauthError}
+            </p>
+          )}
+        </div>
+      )}
+
       {activeNav === 'pos' && (
         <PosWorkspacePage
           activeShift={activeShift}
@@ -89,7 +193,11 @@ const AuthenticatedWorkspace: React.FC = () => {
         />
       )}
       {activeNav === 'shifts' && (
-        <ShiftsPage user={user} onActiveShiftChange={setActiveShift} />
+        <ShiftsPage
+          user={user}
+          onActiveShiftChange={setActiveShift}
+          onQueueChanged={offlineSync.refreshQueueCount}
+        />
       )}
       {activeNav === 'settings' && <SettingsPage userRole={user.role} />}
       {activeNav === 'reports' && <ReportsPage userRole={user.role} />}

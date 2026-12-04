@@ -41,11 +41,22 @@ export function useOfflineSync({
       return;
     }
 
-    const queuedItems = await offlineDb.sync_queue.orderBy('localId').toArray();
-    if (queuedItems.length === 0) {
+    const rawQueuedItems = await offlineDb.sync_queue.orderBy('localId').toArray();
+    if (rawQueuedItems.length === 0) {
       setPendingCount(0);
       return;
     }
+
+    const opPriority: Record<'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT', number> = {
+      SHIFT_OPEN: 0,
+      PARKING_ENTRY: 1,
+      PARKING_EXIT: 2,
+    };
+    const queuedItems = [...rawQueuedItems].sort((a, b) => {
+      const diff = opPriority[a.operation] - opPriority[b.operation];
+      if (diff !== 0) return diff;
+      return (a.localId ?? 0) - (b.localId ?? 0);
+    });
 
     syncingRef.current = true;
     setIsSyncing(true);

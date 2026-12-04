@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 5 Complete (Ready for `/verify 5`)
+> **Current Phase**: Phase 6 Verified (v1.0 Complete)
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -11,6 +11,7 @@
 - [x] Dukungan Offline-First PWA (`vite-plugin-pwa` + `Dexie.js`), binding `NetworkStatusBadge.tsx` ke `useOfflineSync`, dan endpoint idempoten `POST /api/sync/batch`.
 - [x] Dashboard Laporan (`monthly_summaries` + transaksi bulan berjalan), Tutup Buku Bulanan (`POST /api/reports/rollup`), Export CSV/Excel/PDF client-side, dan verifikasi build Cloudflare Pages.
 - [x] Responsive UI tanpa horizontal overflow pada Mobile Android (360px–430px), Tablet (768px), dan Desktop (1440px) di seluruh 5 halaman.
+- [x] Cetak instan 1 klik di HP Android untuk printer thermal Bluetooth Classic/SPP & BLE (`58mm`/`80mm`) secara 100% offline via jembatan RawBT (`rawbt:base64,...`) tanpa mengubah D1 API, Dexie.js, maupun mode cetak PC (`webusb`, `bluetooth`, `browser_kiosk`).
 
 ## Phases
 
@@ -60,3 +61,13 @@
 - ShiftsPage (`grid-cols-2 lg:grid-cols-4`, `inputMode="numeric"`, Stacked Audit Cards di mobile)
 - ReportsPage (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`, chart `min-w-0`, Export dropdown di mobile, Card List transaksi)
 - SettingsPage (tab horizontal `overflow-x-auto whitespace-nowrap`, Card List tarif & pengguna di mobile, stacked Printer Thermal preview `< lg`)
+
+### Phase 6: Android Bluetooth 1-Click Print (RawBT ESC/POS)
+**Status**: ✅ Verified
+**Objective**: Menambahkan opsi cetak instan 1 klik untuk petugas yang menggunakan PWA NOMOR-PARKIR di HP Android dengan printer thermal Bluetooth (Bluetooth Classic/SPP maupun BLE, kertas `58mm` & `80mm`) melalui aplikasi jembatan RawBT (`rawbt:base64,...`) yang bekerja 100% offline, tanpa mengubah logika API Cloudflare D1, IndexedDB (`Dexie.js`), maupun mode cetak PC yang sudah berjalan (`webusb`, `bluetooth`, `browser_kiosk`).
+**Deliverables**:
+- ESC/POS pure byte builder (`src/utils/escposBuilder.ts`) dengan dukungan lebar kertas `58mm` (32 char/baris) & `80mm` (48 char/baris), Init (`0x1B 0x40`), Bold + Double Height untuk Nomor Karcis & Plat Nomor, dukungan Tarif Flat / Status VIP, dan Partial Cut (`0x1D 0x56 0x41 0x03`)
+- Adapter cetak RawBT (`src/utils/rawbtPrinter.ts`) dengan konversi `Uint8Array` -> Base64 chunked anti-`RangeError`, pemicu URI `rawbt:base64,<payload>`, dan deteksi perangkat Android (`navigator.userAgent`)
+- Pembaruan Tab Konfigurasi Printer Thermal (`PrinterConfigTab.tsx`) dengan opsi radio **"Bluetooth Android (RawBT 1-Klik)"**, persistensi mode `RAWBT` ke `localStorage`, dan Tes Cetak Karcis langsung ke RawBT
+- Integrasi `PosWorkspacePage.tsx` & `src/lib/printer.ts` untuk cetak karcis masuk dan struk keluar 1 klik via `printViaRawBT` tanpa membuka dialog Browser Print
+- Unit test otomatis (`tests/escposRawbt.test.ts`) memverifikasi byte ESC/POS `58mm` & `80mm`, konversi Base64, dan deteksi Android

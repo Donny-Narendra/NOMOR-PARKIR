@@ -8,6 +8,7 @@ const DEV_FALLBACK_SECRET = 'nomor-parkir-dev-fallback-secret-change-in-prod-202
 export interface SessionClaims {
   sub: string;
   username: string;
+  full_name: string;
   role: UserRole;
 }
 
@@ -23,6 +24,7 @@ export async function signSessionToken(
   const key = getSecretKey(rawSecret);
   return new SignJWT({
     username: claims.username,
+    full_name: claims.full_name,
     role: claims.role,
   })
     .setProtectedHeader({ alg: 'HS256' })
@@ -41,6 +43,7 @@ export async function verifySessionToken(
     const { payload } = await jwtVerify(token, key, { algorithms: ['HS256'] });
     const sub = payload.sub;
     const username = payload['username'];
+    const fullName = payload['full_name'];
     const role = payload['role'];
 
     if (
@@ -51,7 +54,12 @@ export async function verifySessionToken(
       return null;
     }
 
-    return { sub, username, role };
+    return {
+      sub,
+      username,
+      full_name: typeof fullName === 'string' && fullName.length > 0 ? fullName : username,
+      role,
+    };
   } catch {
     return null;
   }

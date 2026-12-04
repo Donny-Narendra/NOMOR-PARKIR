@@ -5,7 +5,6 @@ import type {
   SyncBatchFailedItem,
   SyncBatchPayload,
   SyncQueueItem,
-  VehicleType,
 } from '../../../src/types/domain';
 import { requireRoles } from '../_lib/auth-middleware';
 import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
@@ -14,8 +13,19 @@ import { computeLiveShiftTotals } from '../shifts/index';
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const D1_MAX_BIND_PARAMS = 90;
+const D1_MAX_BATCH_STATEMENTS = 100;
+
 function isValidPaymentMethod(method: unknown): method is PaymentMethod {
   return method === 'CASH' || method === 'QRIS' || method === 'VIP';
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
 }
 
 export const onRequestPost = async (context: ApiContext): Promise<Response> => {
@@ -35,32 +45,16 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return errorResponse('Field items harus berupa array.', 400);
   }
 
-  const openShiftRow = await context.env.DB.prepare(
-    `SELECT
-       s.id,
-       s.user_id,
-       u.full_name AS user_full_name,
-       s.opened_at,
-       s.closed_at,
-       s.opening_cash,
-       s.expected_cash,
-       s.actual_cash,
-       s.expected_qris,
-       s.vip_count,
-       s.status,
-       s.verified_by,
-       NULL AS verified_by_name,
-       s.notes
-     FROM shifts s
-     INNER JOIN users u ON u.id = s.user_id
-     WHERE s.user_id = ? AND s.status = 'OPEN'
-     ORDER BY s.id DESC LIMIT 1`
-  )
-    .bind(auth.user.id)
-    .first<ShiftRecord>();
+  if (body.items.length === 0) {
+    return jsonResponse({ syncedKeys: [], failed: [], activeShift: null }, 200);
+  }
 
-  const latestShiftRow =
-    openShiftRow ??
+  const items = body.items as SyncQueueItem[];
+  const syncedKeys: string[] = [];
+  const failed: SyncBatchFailedItem[] = [];
+
+  // 1. Load user's current OPEN shift and process SHIFT_OPEN items first
+  let openShiftRow =
     (await context.env.DB.prepare(
       `SELECT
          s.id,
@@ -79,16 +73,234 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
          s.notes
        FROM shifts s
        INNER JOIN users u ON u.id = s.user_id
-       WHERE s.user_id = ?
+       WHERE s.user_id = ? AND s.status = 'OPEN'
        ORDER BY s.id DESC LIMIT 1`
     )
       .bind(auth.user.id)
-      .first<ShiftRecord>());
+      .first<ShiftRecord>()) ?? null;
 
-  const syncedKeys: string[] = [];
-  const failed: SyncBatchFailedItem[] = [];
+  const clientShiftIdMap = new Map<string, number>();
 
-  for (const rawItem of body.items as SyncQueueItem[]) {
+  for (const rawItem of items) {
+    if (!rawItem || typeof rawItem.idempotencyKey !== 'string' || !rawItem.payload) {
+      continue;
+    }
+    if (rawItem.operation !== 'SHIFT_OPEN') {
+      continue;
+    }
+
+    const payload = rawItem.payload;
+    if (!UUID_V4_REGEX.test(payload.client_shift_id)) {
+      failed.push({
+        idempotencyKey: rawItem.idempotencyKey,
+        error: 'UUID shift offline tidak valid.',
+      });
+      continue;
+    }
+
+    const openingCash =
+      typeof payload.opening_cash === 'number' ? Math.trunc(payload.opening_cash) : Number.NaN;
+    if (!Number.isFinite(openingCash) || openingCash < 0) {
+      failed.push({
+        idempotencyKey: rawItem.idempotencyKey,
+        error: 'Saldo kas awal shift tidak valid.',
+      });
+      continue;
+    }
+
+    const openedAt =
+      typeof payload.opened_at === 'string' && payload.opened_at.length > 0
+        ? payload.opened_at
+        : new Date().toISOString();
+
+    const existingShift = await context.env.DB.prepare(
+      'SELECT id FROM shifts WHERE user_id = ? AND opened_at = ? LIMIT 1'
+    )
+      .bind(auth.user.id, openedAt)
+      .first<{ id: number }>();
+
+    if (existingShift) {
+      clientShiftIdMap.set(payload.client_shift_id, existingShift.id);
+      syncedKeys.push(rawItem.idempotencyKey);
+      continue;
+    }
+
+    if (openShiftRow && typeof openShiftRow.id === 'number') {
+      clientShiftIdMap.set(payload.client_shift_id, openShiftRow.id);
+      syncedKeys.push(rawItem.idempotencyKey);
+      continue;
+    }
+
+    const insertedShift = await context.env.DB.prepare(
+      `INSERT INTO shifts (user_id, opened_at, opening_cash, expected_cash, expected_qris, vip_count, status)
+       VALUES (?, ?, ?, ?, 0, 0, 'OPEN')
+       RETURNING id`
+    )
+      .bind(auth.user.id, openedAt, openingCash, openingCash)
+      .first<{ id: number }>();
+
+    if (!insertedShift) {
+      failed.push({
+        idempotencyKey: rawItem.idempotencyKey,
+        error: 'Gagal menyinkronkan pembukaan shift offline.',
+      });
+      continue;
+    }
+
+    clientShiftIdMap.set(payload.client_shift_id, insertedShift.id);
+    openShiftRow = {
+      id: insertedShift.id,
+      user_id: auth.user.id,
+      user_full_name: auth.user.full_name,
+      opened_at: openedAt,
+      closed_at: null,
+      opening_cash: openingCash,
+      expected_cash: openingCash,
+      actual_cash: null,
+      expected_qris: 0,
+      vip_count: 0,
+      status: 'OPEN',
+      verified_by: null,
+      verified_by_name: null,
+      notes: null,
+    };
+    syncedKeys.push(rawItem.idempotencyKey);
+  }
+
+  // 2. Collect unique numeric shift IDs and transaction IDs for preloading in a single D1 batch
+  const shiftIdSet = new Set<number>();
+  const exitTxIdSet = new Set<string>();
+  const entryTxIdSet = new Set<string>();
+
+  for (const rawItem of items) {
+    if (!rawItem || typeof rawItem.idempotencyKey !== 'string' || !rawItem.payload) {
+      continue;
+    }
+    if (rawItem.operation === 'PARKING_ENTRY') {
+      if (
+        typeof rawItem.payload.entry_shift_id === 'number' &&
+        Number.isFinite(rawItem.payload.entry_shift_id)
+      ) {
+        shiftIdSet.add(rawItem.payload.entry_shift_id);
+      }
+      if (typeof rawItem.payload.id === 'string' && UUID_V4_REGEX.test(rawItem.payload.id)) {
+        entryTxIdSet.add(rawItem.payload.id);
+      }
+    } else if (rawItem.operation === 'PARKING_EXIT') {
+      if (
+        typeof rawItem.payload.exit_shift_id === 'number' &&
+        Number.isFinite(rawItem.payload.exit_shift_id)
+      ) {
+        shiftIdSet.add(rawItem.payload.exit_shift_id);
+      }
+      if (
+        typeof rawItem.payload.transaction_id === 'string' &&
+        rawItem.payload.transaction_id.length > 0
+      ) {
+        exitTxIdSet.add(rawItem.payload.transaction_id);
+      }
+    }
+  }
+
+  const latestShiftStmt = context.env.DB.prepare(
+    `SELECT
+       s.id,
+       s.user_id,
+       u.full_name AS user_full_name,
+       s.opened_at,
+       s.closed_at,
+       s.opening_cash,
+       s.expected_cash,
+       s.actual_cash,
+       s.expected_qris,
+       s.vip_count,
+       s.status,
+       s.verified_by,
+       NULL AS verified_by_name,
+       s.notes
+     FROM shifts s
+     INNER JOIN users u ON u.id = s.user_id
+     WHERE s.user_id = ?
+     ORDER BY s.id DESC LIMIT 1`
+  ).bind(auth.user.id);
+
+  const vehiclesStmt = context.env.DB.prepare('SELECT id, flat_rate FROM vehicle_types');
+
+  const shiftIdChunks = chunkArray(Array.from(shiftIdSet), D1_MAX_BIND_PARAMS);
+  const shiftCheckStmts = shiftIdChunks.map((chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return context.env.DB.prepare(`SELECT id FROM shifts WHERE id IN (${placeholders})`).bind(
+      ...chunk
+    );
+  });
+
+  const txIdSet = new Set<string>([...exitTxIdSet, ...entryTxIdSet]);
+  const txIdChunks = chunkArray(Array.from(txIdSet), D1_MAX_BIND_PARAMS);
+  const txCheckStmts = txIdChunks.map((chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    return context.env.DB.prepare(
+      `SELECT pt.id, pt.status, vt.flat_rate
+       FROM parking_transactions pt
+       INNER JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
+       WHERE pt.id IN (${placeholders})`
+    ).bind(...chunk);
+  });
+
+  const preloadResults = await context.env.DB.batch([
+    latestShiftStmt,
+    vehiclesStmt,
+    ...shiftCheckStmts,
+    ...txCheckStmts,
+  ]);
+
+  const latestShiftRow =
+    openShiftRow ?? ((preloadResults[0]?.results[0] as ShiftRecord | undefined) ?? null);
+
+  const vehicleRateMap = new Map<number, number>();
+  for (const row of (preloadResults[1]?.results ?? []) as Array<{ id: number; flat_rate: number }>) {
+    vehicleRateMap.set(row.id, row.flat_rate);
+  }
+
+  const validShiftIds = new Set<number>();
+  const shiftOffset = 2;
+  for (let i = 0; i < shiftCheckStmts.length; i++) {
+    const rows = (preloadResults[shiftOffset + i]?.results ?? []) as Array<{ id: number }>;
+    for (const row of rows) {
+      validShiftIds.add(row.id);
+    }
+  }
+
+  const existingTxMap = new Map<string, Pick<ParkingTransaction, 'id' | 'status' | 'flat_rate'>>();
+  const txOffset = shiftOffset + shiftCheckStmts.length;
+  for (let i = 0; i < txCheckStmts.length; i++) {
+    const rows = (preloadResults[txOffset + i]?.results ?? []) as Array<
+      Pick<ParkingTransaction, 'id' | 'status' | 'flat_rate'>
+    >;
+    for (const row of rows) {
+      existingTxMap.set(row.id, row);
+    }
+  }
+
+  const resolveShiftNumericId = (rawShiftId: number | string): number | undefined => {
+    if (typeof rawShiftId === 'string') {
+      const mapped = clientShiftIdMap.get(rawShiftId);
+      if (mapped !== undefined) return mapped;
+    } else if (validShiftIds.has(rawShiftId)) {
+      return rawShiftId;
+    }
+    if (openShiftRow && typeof openShiftRow.id === 'number') {
+      return openShiftRow.id;
+    }
+    if (latestShiftRow && typeof latestShiftRow.id === 'number') {
+      return latestShiftRow.id;
+    }
+    return undefined;
+  };
+
+  const writeStatements: D1PreparedStatement[] = [];
+  const pendingEntryRates = new Map<string, number>();
+
+  for (const rawItem of items) {
     if (!rawItem || typeof rawItem.idempotencyKey !== 'string') {
       continue;
     }
@@ -100,24 +312,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const existing = await context.env.DB.prepare(
-        'SELECT id FROM parking_transactions WHERE id = ? LIMIT 1'
-      )
-        .bind(payload.id)
-        .first<{ id: string }>();
-
-      if (existing) {
+      if (existingTxMap.has(payload.id) || pendingEntryRates.has(payload.id)) {
         syncedKeys.push(rawItem.idempotencyKey);
         continue;
       }
 
-      const vehicle = await context.env.DB.prepare(
-        'SELECT id, name, flat_rate, shortcut_key, is_active FROM vehicle_types WHERE id = ? LIMIT 1'
-      )
-        .bind(payload.vehicle_type_id)
-        .first<VehicleType>();
-
-      if (!vehicle) {
+      const flatRate = vehicleRateMap.get(payload.vehicle_type_id);
+      if (flatRate === undefined) {
         failed.push({
           idempotencyKey: rawItem.idempotencyKey,
           error: 'Jenis kendaraan tidak ditemukan.',
@@ -125,14 +326,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const shiftCheck = await context.env.DB.prepare(
-        'SELECT id FROM shifts WHERE id = ? LIMIT 1'
-      )
-        .bind(payload.entry_shift_id)
-        .first<{ id: number }>();
-
-      const resolvedShiftId = shiftCheck?.id ?? latestShiftRow?.id;
-      if (!resolvedShiftId) {
+      const resolvedShiftId = resolveShiftNumericId(payload.entry_shift_id);
+      if (resolvedShiftId === undefined) {
         failed.push({
           idempotencyKey: rawItem.idempotencyKey,
           error: 'Tidak ada shift yang valid untuk mencatat transaksi.',
@@ -144,25 +339,26 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       const entryTime = payload.entry_time || new Date().toISOString();
       const billingMonth = payload.billing_month || entryTime.slice(0, 7);
 
-      await context.env.DB.prepare(
-        `INSERT OR IGNORE INTO parking_transactions (
-           id, ticket_number, plate_number, vehicle_type_id,
-           entry_time, entry_shift_id, status, amount, is_vip, billing_month, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
-      )
-        .bind(
+      writeStatements.push(
+        context.env.DB.prepare(
+          `INSERT OR IGNORE INTO parking_transactions (
+             id, ticket_number, plate_number, vehicle_type_id,
+             entry_time, entry_shift_id, status, amount, is_vip, billing_month, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
+        ).bind(
           payload.id,
           payload.ticket_number,
           plate,
-          vehicle.id,
+          payload.vehicle_type_id,
           entryTime,
           resolvedShiftId,
-          vehicle.flat_rate,
+          flatRate,
           billingMonth,
           entryTime
         )
-        .run();
+      );
 
+      pendingEntryRates.set(payload.id, flatRate);
       syncedKeys.push(rawItem.idempotencyKey);
       continue;
     }
@@ -185,19 +381,10 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const tx = await context.env.DB.prepare(
-        `SELECT
-           pt.id,
-           pt.status,
-           vt.flat_rate
-         FROM parking_transactions pt
-         INNER JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
-         WHERE pt.id = ? LIMIT 1`
-      )
-        .bind(payload.transaction_id)
-        .first<Pick<ParkingTransaction, 'id' | 'status' | 'flat_rate'>>();
+      const existingTx = existingTxMap.get(payload.transaction_id);
+      const pendingRate = pendingEntryRates.get(payload.transaction_id);
 
-      if (!tx) {
+      if (!existingTx && pendingRate === undefined) {
         failed.push({
           idempotencyKey: rawItem.idempotencyKey,
           error: 'Transaksi parkir belum ditemukan di server.',
@@ -205,48 +392,47 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      if (tx.status === 'COMPLETED') {
+      if (existingTx?.status === 'COMPLETED') {
         syncedKeys.push(rawItem.idempotencyKey);
         continue;
       }
 
-      const shiftCheck = await context.env.DB.prepare(
-        'SELECT id FROM shifts WHERE id = ? LIMIT 1'
-      )
-        .bind(payload.exit_shift_id)
-        .first<{ id: number }>();
-
-      const resolvedExitShiftId = shiftCheck?.id ?? latestShiftRow?.id ?? null;
+      const baseRate = existingTx ? existingTx.flat_rate : (pendingRate ?? 0);
+      const resolvedExitShiftId = resolveShiftNumericId(payload.exit_shift_id) ?? null;
       const isVip = payload.payment_method === 'VIP' ? 1 : 0;
-      const amount = payload.payment_method === 'VIP' ? 0 : tx.flat_rate;
+      const amount = payload.payment_method === 'VIP' ? 0 : baseRate;
       const vipReason =
-        payload.payment_method === 'VIP' ? payload.vip_reason?.trim() ?? null : null;
+        payload.payment_method === 'VIP' ? (payload.vip_reason?.trim() ?? null) : null;
       const exitTime = payload.exit_time || new Date().toISOString();
 
-      await context.env.DB.prepare(
-        `UPDATE parking_transactions
-         SET status = 'COMPLETED',
-             exit_time = ?,
-             exit_shift_id = ?,
-             payment_method = ?,
-             amount = ?,
-             is_vip = ?,
-             vip_reason = ?
-         WHERE id = ? AND status = 'PARKED'`
-      )
-        .bind(
+      writeStatements.push(
+        context.env.DB.prepare(
+          `UPDATE parking_transactions
+           SET status = 'COMPLETED',
+               exit_time = ?,
+               exit_shift_id = ?,
+               payment_method = ?,
+               amount = ?,
+               is_vip = ?,
+               vip_reason = ?
+           WHERE id = ? AND status = 'PARKED'`
+        ).bind(
           exitTime,
           resolvedExitShiftId,
           payload.payment_method,
           amount,
           isVip,
           vipReason,
-          tx.id
+          payload.transaction_id
         )
-        .run();
+      );
 
       syncedKeys.push(rawItem.idempotencyKey);
     }
+  }
+
+  for (const batchChunk of chunkArray(writeStatements, D1_MAX_BATCH_STATEMENTS)) {
+    await context.env.DB.batch(batchChunk);
   }
 
   let updatedActiveShift: ShiftRecord | null = null;

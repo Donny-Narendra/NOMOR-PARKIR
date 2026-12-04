@@ -64,9 +64,9 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const billingMonth = entryTime.slice(0, 7);
 
   const countRow = await context.env.DB.prepare(
-    'SELECT COUNT(*) AS cnt FROM parking_transactions WHERE substr(entry_time, 1, 10) = ?'
+    'SELECT COUNT(*) AS cnt FROM parking_transactions WHERE entry_time >= ? AND entry_time <= ?'
   )
-    .bind(datePrefix)
+    .bind(`${datePrefix}T00:00:00.000Z`, `${datePrefix}T23:59:59.999Z`)
     .first<{ cnt: number }>();
 
   const nextSeq = (countRow?.cnt ?? 0) + 1;

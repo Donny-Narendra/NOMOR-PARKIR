@@ -1,11 +1,22 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, ApiClientError } from '../lib/api';
+import {
+  clearOfflineSession,
+  loadValidOfflineSession,
+  saveOfflineSession,
+  saveOfflineUserCredential,
+  toUserPublic,
+  verifyOfflineLogin,
+} from '../lib/offlineAuth';
 import type { LoginPayload, UserPublic } from '../types/domain';
 
 interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
+  isOfflineSession: boolean;
+  needsReauth: boolean;
   login: (payload: LoginPayload) => Promise<UserPublic>;
+  reauthenticate: (password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -15,13 +26,70 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserPublic | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isOfflineSession, setIsOfflineSession] = useState<boolean>(false);
+  const [needsReauth, setNeedsReauth] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const handleOnline = (): void => setIsOnline(true);
+    const handleOffline = (): void => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const refreshSession = useCallback(async () => {
     try {
+      if (!navigator.onLine) {
+        const cached = await loadValidOfflineSession();
+        if (cached) {
+          setUser(toUserPublic(cached));
+          setIsOfflineSession(true);
+          setNeedsReauth(false);
+        } else {
+          setUser(null);
+          setIsOfflineSession(false);
+          setNeedsReauth(false);
+        }
+        return;
+      }
+
       const data = await api.auth.me();
       setUser(data.user);
-    } catch {
-      setUser(null);
+      setIsOfflineSession(false);
+      setNeedsReauth(false);
+      await saveOfflineSession(data.user, 'online');
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        const cached = await loadValidOfflineSession();
+        if (cached && cached.auth_mode === 'offline') {
+          setUser(toUserPublic(cached));
+          setIsOfflineSession(true);
+          setNeedsReauth(true);
+        } else {
+          await clearOfflineSession();
+          setUser(null);
+          setIsOfflineSession(false);
+          setNeedsReauth(false);
+        }
+      } else {
+        const cached = await loadValidOfflineSession();
+        if (cached) {
+          setUser(toUserPublic(cached));
+          setIsOfflineSession(true);
+          setNeedsReauth(false);
+        } else {
+          setUser(null);
+          setIsOfflineSession(false);
+          setNeedsReauth(false);
+        }
+      }
     } finally {
       setIsLoading(false);
     }
@@ -31,22 +99,116 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshSession();
   }, [refreshSession]);
 
+  useEffect(() => {
+    if (!isOnline || !isOfflineSession || !user) {
+      return;
+    }
+
+    let cancelled = false;
+    const checkOnlineJwtSession = async (): Promise<void> => {
+      try {
+        const data = await api.auth.me();
+        if (cancelled) return;
+        if (data.user.id === user.id) {
+          await saveOfflineSession(data.user, 'online');
+          setUser(data.user);
+          setIsOfflineSession(false);
+          setNeedsReauth(false);
+        } else {
+          setNeedsReauth(true);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiClientError) {
+          setNeedsReauth(true);
+        }
+      }
+    };
+
+    void checkOnlineJwtSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, isOfflineSession, user]);
+
   const login = useCallback(async (payload: LoginPayload): Promise<UserPublic> => {
-    const data = await api.auth.login(payload);
-    setUser(data.user);
-    return data.user;
+    const attemptOfflineLogin = async (): Promise<UserPublic> => {
+      const offlineUser = await verifyOfflineLogin(payload.username, payload.password);
+      if (!offlineUser) {
+        throw new Error(
+          'Mode Offline: Username atau password salah, atau akun ini belum pernah login secara online di perangkat ini.'
+        );
+      }
+      await saveOfflineSession(offlineUser, 'offline');
+      setUser(offlineUser);
+      setIsOfflineSession(true);
+      setNeedsReauth(navigator.onLine);
+      return offlineUser;
+    };
+
+    if (!navigator.onLine) {
+      return attemptOfflineLogin();
+    }
+
+    try {
+      const data = await api.auth.login(payload);
+      await saveOfflineSession(data.user, 'online');
+      await saveOfflineUserCredential(data.user, payload.password);
+      setUser(data.user);
+      setIsOfflineSession(false);
+      setNeedsReauth(false);
+      return data.user;
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        throw err;
+      }
+      return attemptOfflineLogin();
+    }
   }, []);
+
+  const reauthenticate = useCallback(
+    async (password: string): Promise<void> => {
+      if (!user) {
+        throw new Error('Tidak ada sesi aktif untuk diautentikasi ulang.');
+      }
+      const data = await api.auth.login({ username: user.username, password });
+      await saveOfflineSession(data.user, 'online');
+      await saveOfflineUserCredential(data.user, password);
+      setUser(data.user);
+      setIsOfflineSession(false);
+      setNeedsReauth(false);
+    },
+    [user]
+  );
 
   const logout = useCallback(async (): Promise<void> => {
     try {
-      await api.auth.logout();
+      if (navigator.onLine) {
+        await api.auth.logout();
+      }
+    } catch {
+      // Ignore network errors while clearing session offline
     } finally {
+      await clearOfflineSession();
       setUser(null);
+      setIsOfflineSession(false);
+      setNeedsReauth(false);
     }
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout, refreshSession }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isLoading,
+        isOfflineSession,
+        needsReauth,
+        login,
+        reauthenticate,
+        logout,
+        refreshSession,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
