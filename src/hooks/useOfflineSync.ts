@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NetworkStatus } from '../components/NetworkStatusBadge';
 import { offlineDb } from '../db/offlineDb';
-import { api, ApiClientError } from '../lib/api';
+import { api, ApiClientError, SESSION_REPLACED_CODE } from '../lib/api';
 import type { ShiftRecord } from '../types/domain';
 
 export const SYNC_RETRY_DELAYS_MS: readonly number[] = [
@@ -30,7 +30,7 @@ export function calculateBackoffDelayMs(attemptIndex: number): number {
 interface UseOfflineSyncOptions {
   enabled: boolean;
   onActiveShiftSynced?: (shift: ShiftRecord | null) => void;
-  onAuthError?: (status: 401 | 403, message: string) => void;
+  onAuthError?: (status: 401 | 403, message: string, code?: string) => void;
 }
 
 export interface UseOfflineSyncResult {
@@ -178,15 +178,17 @@ export function useOfflineSync({
         isPausedRef.current = true;
         failureReasonRef.current = 'auth';
 
-        const authMessage =
-          'Sesi login Anda telah habis. Silakan login ulang untuk melanjutkan sinkronisasi antrean.';
+        const isSessionReplaced = err.status === 401 && err.code === SESSION_REPLACED_CODE;
+        const authMessage = isSessionReplaced
+          ? 'Sesi berakhir karena akun ini digunakan di perangkat lain. Login ulang untuk melanjutkan.'
+          : 'Sesi login Anda telah habis. Silakan login ulang untuk melanjutkan sinkronisasi antrean.';
         if (isMountedRef.current) {
           setRetryCount(0);
           setSyncPhase('paused');
           setFailureReason('auth');
           setSyncError(authMessage);
         }
-        onAuthErrorRef.current?.(err.status, authMessage);
+        onAuthErrorRef.current?.(err.status, authMessage, err.code);
       } else if (err instanceof ApiClientError && err.status === 400) {
         clearRetryTimer();
         isPausedRef.current = true;

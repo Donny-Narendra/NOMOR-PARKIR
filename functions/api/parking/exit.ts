@@ -102,6 +102,10 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return errorResponse('Transaksi parkir tidak ditemukan.', 404);
   }
 
+  if (existing.status === 'COMPLETED') {
+    return errorResponse('Transaksi ini sudah diproses keluar sebelumnya', 409);
+  }
+
   if (existing.status !== 'PARKED') {
     return errorResponse('Transaksi ini sudah diselesaikan atau dibatalkan.', 409);
   }
@@ -111,7 +115,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const finalAmount = paymentMethod === 'VIP' ? 0 : existing.flat_rate;
   const finalVipReason = paymentMethod === 'VIP' ? vipReason : null;
 
-  await context.env.DB.prepare(
+  const updateResult = await context.env.DB.prepare(
     `UPDATE parking_transactions
      SET status = 'COMPLETED',
          exit_time = ?,
@@ -132,6 +136,21 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       transactionId
     )
     .run();
+
+  const changes = updateResult.meta?.changes ?? 0;
+  if (changes === 0) {
+    const latest = await context.env.DB.prepare(
+      'SELECT status FROM parking_transactions WHERE id = ? LIMIT 1'
+    )
+      .bind(transactionId)
+      .first<{ status: string }>();
+
+    if (latest?.status === 'COMPLETED') {
+      return errorResponse('Transaksi ini sudah diproses keluar sebelumnya', 409);
+    }
+
+    return errorResponse('Transaksi ini sudah diselesaikan atau dibatalkan.', 409);
+  }
 
   const updatedShift = await computeLiveShiftTotals(context.env.DB, openShiftRow);
   await context.env.DB.prepare(

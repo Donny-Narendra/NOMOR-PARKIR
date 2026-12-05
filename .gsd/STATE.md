@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-04T19:02:40+07:00
+updated: 2026-12-05T08:00:00+07:00
 ---
 
 # Project State
@@ -7,19 +7,19 @@ updated: 2026-12-04T19:02:40+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 8 - Admin UI: Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1
-**Status:** Verified (`9/9` must-haves passed)
-**Plan:** 8.1 - 8.2 completed & verified (`.gsd/phases/8/VERIFICATION.md`)
+**Phase:** 9 - Multi-Device Safeguards: Single-Session Login, Anti-Double Exit & 2-Digit Numeric Device Prefix
+**Status:** Verified (`18/18` must-haves passed)
+**Plan:** 9.1 - 9.4 completed & verified (`.gsd/phases/9/VERIFICATION.md`)
 
 ## Last Action
 
-Verifikasi independen Phase 8 (`/verify 8`) selesai melalui `gsd-verifier`:
-- Status: **PASS** (`9/9` must-haves terpenuhi dengan bukti empiris).
-- Laporan lengkap: `.gsd/phases/8/VERIFICATION.md`.
+Verifikasi independen Phase 9 (`/verify 9`) selesai melalui `gsd-verifier`:
+- Status: **PASS** (`18/18` must-haves terpenuhi dengan bukti empiris).
+- Laporan lengkap: `.gsd/phases/9/VERIFICATION.md`.
 
 ## Next Steps
 
-1. Semua 8 phase pada Milestone `v1.0` telah selesai dan terverifikasi. Siap untuk rilis/deploy atau merencanakan fase berikutnya.
+1. Semua 9 phase telah selesai dan terverifikasi (`v1.0` + Multi-Device Safeguards). Siap untuk deploy ke Cloudflare Pages / D1 remote (`npx wrangler d1 migrations apply nomor-parkir-db --remote`).
 
 ## Active Decisions
 
@@ -42,5 +42,5 @@ None
 
 ## Session Context
 
-- `npm run test:printer` (5/5 pass), `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` lulus (exit code 0) dengan 0 tipe `any`.
-- Tidak ada perubahan pada `/functions/api/`, skema SQL, mode cetak PC existing, atau logika Dexie.js offline sync.
+- `npm run test:printer` (5/5 pass), `tests/devicePrefix.test.ts` (4/4 pass), `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` lulus (exit code 0) dengan 0 tipe `any`.
+- Migrasi D1 lokal `0004_add_active_session.sql` telah diterapkan ke `nomor-parkir-db` (`--local`).

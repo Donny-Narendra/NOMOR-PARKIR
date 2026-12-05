@@ -33,12 +33,18 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return errorResponse('Username atau password salah, atau akun dinonaktifkan.', 401);
   }
 
+  const sessionId = crypto.randomUUID();
+  await context.env.DB.prepare('UPDATE users SET active_session_id = ? WHERE id = ?')
+    .bind(sessionId, row.id)
+    .run();
+
   const token = await signSessionToken(
     {
       sub: String(row.id),
       username: row.username,
       full_name: row.full_name,
       role: row.role,
+      sid: sessionId,
     },
     context.env.JWT_SECRET
   );

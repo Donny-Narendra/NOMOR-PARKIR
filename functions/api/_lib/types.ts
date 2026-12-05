@@ -13,6 +13,7 @@ export interface UserRow {
   role: UserRole;
   is_active: number;
   created_at: string;
+  active_session_id?: string | null;
 }
 
 export type AuthenticatedUser = UserPublic;
@@ -30,6 +31,10 @@ export function jsonResponse<T>(data: T, status = 200, headers?: Record<string, 
   });
 }
 
-export function errorResponse(message: string, status = 400): Response {
-  return jsonResponse({ error: message }, status);
+export function errorResponse(
+  message: string,
+  status = 400,
+  extra?: Record<string, unknown>
+): Response {
+  return jsonResponse({ error: message, ...(extra ?? {}) }, status);
 }

@@ -22,13 +22,33 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   }
 
   const existingOpen = await context.env.DB.prepare(
-    "SELECT id FROM shifts WHERE user_id = ? AND status = 'OPEN' LIMIT 1"
+    `SELECT
+       s.id,
+       s.user_id,
+       u.full_name AS user_full_name,
+       s.opened_at,
+       s.closed_at,
+       s.opening_cash,
+       s.expected_cash,
+       s.actual_cash,
+       s.expected_qris,
+       s.vip_count,
+       s.status,
+       s.verified_by,
+       NULL AS verified_by_name,
+       s.notes
+     FROM shifts s
+     INNER JOIN users u ON u.id = s.user_id
+     WHERE s.user_id = ? AND s.status = 'OPEN'
+     ORDER BY s.id DESC LIMIT 1`
   )
     .bind(auth.user.id)
-    .first<{ id: number }>();
+    .first<ShiftRecord>();
 
   if (existingOpen) {
-    return errorResponse('Anda masih memiliki shift berstatus OPEN yang belum ditutup.', 409);
+    return errorResponse('Anda masih memiliki shift berstatus OPEN yang belum ditutup.', 409, {
+      activeShift: existingOpen,
+    });
   }
 
   const openedAt = new Date().toISOString();

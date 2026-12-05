@@ -108,6 +108,7 @@ export interface ParkingEntryPayload {
   id?: string;
   plate_number: string;
   vehicle_type_id: number;
+  device_prefix?: string;
 }
 
 export interface ParkingExitPayload {
@@ -186,6 +187,7 @@ export interface SyncBatchFailedItem {
 
 export interface SyncBatchResponse {
   syncedKeys: string[];
+  skipped_already_completed?: string[];
   failed: SyncBatchFailedItem[];
   activeShift: ShiftRecord | null;
 }
@@ -317,4 +319,6 @@ export interface ExportMonthResponse {
 
 export interface ApiErrorResponse {
   error: string;
+  code?: string;
+  activeShift?: ShiftRecord;
 }

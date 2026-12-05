@@ -10,6 +10,7 @@ export interface SessionClaims {
   username: string;
   full_name: string;
   role: UserRole;
+  sid: string;
 }
 
 function getSecretKey(rawSecret?: string): Uint8Array {
@@ -26,6 +27,7 @@ export async function signSessionToken(
     username: claims.username,
     full_name: claims.full_name,
     role: claims.role,
+    sid: claims.sid,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.sub)
@@ -45,10 +47,13 @@ export async function verifySessionToken(
     const username = payload['username'];
     const fullName = payload['full_name'];
     const role = payload['role'];
+    const sid = payload['sid'];
 
     if (
       typeof sub !== 'string' ||
       typeof username !== 'string' ||
+      typeof sid !== 'string' ||
+      sid.length === 0 ||
       (role !== 'ADMIN' && role !== 'PENGAWAS' && role !== 'PETUGAS')
     ) {
       return null;
@@ -59,6 +64,7 @@ export async function verifySessionToken(
       username,
       full_name: typeof fullName === 'string' && fullName.length > 0 ? fullName : username,
       role,
+      sid,
     };
   } catch {
     return null;

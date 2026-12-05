@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { offlineDb } from '../db/offlineDb';
-import { api, ApiClientError } from '../lib/api';
+import {
+  api,
+  ApiClientError,
+  SESSION_REPLACED_CODE,
+  SESSION_REPLACED_EVENT,
+} from '../lib/api';
 import {
   clearOfflineSession,
   loadValidOfflineSession,
@@ -12,11 +17,16 @@ import {
 import { refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import type { LoginPayload, UserPublic } from '../types/domain';
 
+const SESSION_REPLACED_BANNER_TEXT =
+  'Sesi berakhir karena akun ini digunakan di perangkat lain. Login ulang untuk melanjutkan.';
+
 interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
   isOfflineSession: boolean;
   needsReauth: boolean;
+  sessionReplacedMessage: string | null;
+  clearSessionReplacedMessage: () => void;
   login: (payload: LoginPayload) => Promise<UserPublic>;
   reauthenticate: (password: string) => Promise<void>;
   requireReauth: () => void;
@@ -31,19 +41,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isOfflineSession, setIsOfflineSession] = useState<boolean>(false);
   const [needsReauth, setNeedsReauth] = useState<boolean>(false);
+  const [sessionReplacedMessage, setSessionReplacedMessage] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
+  const clearSessionReplacedMessage = useCallback((): void => {
+    setSessionReplacedMessage(null);
+  }, []);
+
   useEffect(() => {
     const handleOnline = (): void => setIsOnline(true);
     const handleOffline = (): void => setIsOnline(false);
+    const handleSessionReplaced = (): void => {
+      void clearOfflineSession();
+      setUser(null);
+      setIsOfflineSession(false);
+      setNeedsReauth(false);
+      setSessionReplacedMessage(SESSION_REPLACED_BANNER_TEXT);
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener(SESSION_REPLACED_EVENT, handleSessionReplaced);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener(SESSION_REPLACED_EVENT, handleSessionReplaced);
     };
   }, []);
 
@@ -79,6 +103,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
+        if (err.status === 401 && err.code === SESSION_REPLACED_CODE) {
+          await clearOfflineSession();
+          setUser(null);
+          setIsOfflineSession(false);
+          setNeedsReauth(false);
+          setSessionReplacedMessage(SESSION_REPLACED_BANNER_TEXT);
+          return;
+        }
         const cached = await loadValidOfflineSession();
         if (cached && cached.auth_mode === 'offline') {
           setUser(toUserPublic(cached));
@@ -157,6 +189,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(offlineUser);
       setIsOfflineSession(true);
       setNeedsReauth(navigator.onLine);
+      setSessionReplacedMessage(null);
       return offlineUser;
     };
 
@@ -176,6 +209,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(data.user);
       setIsOfflineSession(false);
       setNeedsReauth(false);
+      setSessionReplacedMessage(null);
       return data.user;
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -221,6 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(null);
       setIsOfflineSession(false);
       setNeedsReauth(false);
+      setSessionReplacedMessage(null);
     }
   }, []);
 
@@ -231,6 +266,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isOfflineSession,
         needsReauth,
+        sessionReplacedMessage,
+        clearSessionReplacedMessage,
         login,
         reauthenticate,
         requireReauth,

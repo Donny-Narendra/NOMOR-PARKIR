@@ -8,6 +8,7 @@ import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
 
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DEVICE_PREFIX_REGEX = /^[1-9][1-9]$/;
 
 export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const auth = await requireRoles(context, ['ADMIN', 'PENGAWAS', 'PETUGAS']);
@@ -26,6 +27,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     typeof body.plate_number === 'string' ? body.plate_number.trim().toUpperCase() : '';
   const vehicleTypeId =
     typeof body.vehicle_type_id === 'number' ? Math.trunc(body.vehicle_type_id) : Number.NaN;
+  const rawDevicePrefix =
+    typeof body.device_prefix === 'string' ? body.device_prefix.trim() : undefined;
+
+  if (rawDevicePrefix !== undefined && !DEVICE_PREFIX_REGEX.test(rawDevicePrefix)) {
+    return errorResponse('Kode prefix perangkat harus 2 angka (11-99, tanpa angka 0).', 400);
+  }
+  const devicePrefix = rawDevicePrefix ?? '11';
 
   if (!plateNumber || plateNumber.length < 2 || plateNumber.length > 20) {
     return errorResponse('Plat nomor kendaraan wajib diisi (2–20 karakter).', 400);
@@ -63,14 +71,18 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const datePrefix = entryTime.slice(0, 10);
   const billingMonth = entryTime.slice(0, 7);
 
-  const countRow = await context.env.DB.prepare(
-    'SELECT COUNT(*) AS cnt FROM parking_transactions WHERE entry_time >= ? AND entry_time <= ?'
+  const seqRow = await context.env.DB.prepare(
+    `SELECT MAX(CAST(SUBSTR(ticket_number, 3) AS INTEGER)) AS max_seq
+     FROM parking_transactions
+     WHERE entry_time >= ? AND entry_time <= ?
+       AND length(ticket_number) = 6
+       AND ticket_number LIKE ?`
   )
-    .bind(`${datePrefix}T00:00:00.000Z`, `${datePrefix}T23:59:59.999Z`)
-    .first<{ cnt: number }>();
+    .bind(`${datePrefix}T00:00:00.000Z`, `${datePrefix}T23:59:59.999Z`, `${devicePrefix}%`)
+    .first<{ max_seq: number | null }>();
 
-  const nextSeq = (countRow?.cnt ?? 0) + 1;
-  const ticketNumber = `PK-${String(nextSeq).padStart(4, '0')}`;
+  const nextSeq = Math.min(9999, (seqRow?.max_seq ?? 0) + 1);
+  const ticketNumber = `${devicePrefix}${String(nextSeq).padStart(4, '0')}`;
   const txId =
     typeof body.id === 'string' && UUID_V4_REGEX.test(body.id) ? body.id : crypto.randomUUID();
 

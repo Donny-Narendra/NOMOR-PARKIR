@@ -4,7 +4,7 @@ import { AppShell, type NavSection } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { offlineDb } from './db/offlineDb';
 import { useOfflineSync } from './hooks/useOfflineSync';
-import { api, ApiClientError } from './lib/api';
+import { api, ApiClientError, SESSION_REPLACED_CODE } from './lib/api';
 import { LoginPage } from './pages/LoginPage';
 import { PosWorkspacePage } from './pages/PosWorkspacePage';
 import { ReportsPage } from './pages/ReportsPage';
@@ -44,7 +44,10 @@ const AuthenticatedWorkspace: React.FC = () => {
       }
     }, []),
     onAuthError: useCallback(
-      (_status: 401 | 403, message: string) => {
+      (_status: 401 | 403, message: string, code?: string) => {
+        if (code === SESSION_REPLACED_CODE) {
+          return;
+        }
         setSyncAuthWarning(message);
         requireReauth();
       },

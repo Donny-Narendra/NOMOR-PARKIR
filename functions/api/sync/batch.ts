@@ -46,11 +46,15 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   }
 
   if (body.items.length === 0) {
-    return jsonResponse({ syncedKeys: [], failed: [], activeShift: null }, 200);
+    return jsonResponse(
+      { syncedKeys: [], skipped_already_completed: [], failed: [], activeShift: null },
+      200
+    );
   }
 
   const items = body.items as SyncQueueItem[];
   const syncedKeys: string[] = [];
+  const skippedAlreadyCompleted: string[] = [];
   const failed: SyncBatchFailedItem[] = [];
 
   // 1. Load user's current OPEN shift and process SHIFT_OPEN items first
@@ -297,7 +301,14 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return undefined;
   };
 
+  type WriteStatementMeta = {
+    operation: 'PARKING_ENTRY' | 'PARKING_EXIT';
+    idempotencyKey: string;
+    transactionId: string;
+  };
+
   const writeStatements: D1PreparedStatement[] = [];
+  const writeStatementMeta: WriteStatementMeta[] = [];
   const pendingEntryRates = new Map<string, number>();
 
   for (const rawItem of items) {
@@ -357,6 +368,11 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
           entryTime
         )
       );
+      writeStatementMeta.push({
+        operation: 'PARKING_ENTRY',
+        idempotencyKey: rawItem.idempotencyKey,
+        transactionId: payload.id,
+      });
 
       pendingEntryRates.set(payload.id, flatRate);
       syncedKeys.push(rawItem.idempotencyKey);
@@ -393,6 +409,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       }
 
       if (existingTx?.status === 'COMPLETED') {
+        skippedAlreadyCompleted.push(rawItem.idempotencyKey);
         syncedKeys.push(rawItem.idempotencyKey);
         continue;
       }
@@ -426,13 +443,38 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
           payload.transaction_id
         )
       );
+      writeStatementMeta.push({
+        operation: 'PARKING_EXIT',
+        idempotencyKey: rawItem.idempotencyKey,
+        transactionId: payload.transaction_id,
+      });
 
       syncedKeys.push(rawItem.idempotencyKey);
     }
   }
 
-  for (const batchChunk of chunkArray(writeStatements, D1_MAX_BATCH_STATEMENTS)) {
-    await context.env.DB.batch(batchChunk);
+  for (let start = 0; start < writeStatements.length; start += D1_MAX_BATCH_STATEMENTS) {
+    const batchChunk = writeStatements.slice(start, start + D1_MAX_BATCH_STATEMENTS);
+    const metaChunk = writeStatementMeta.slice(start, start + D1_MAX_BATCH_STATEMENTS);
+    const batchResults = await context.env.DB.batch(batchChunk);
+
+    for (let i = 0; i < batchResults.length; i++) {
+      const meta = metaChunk[i];
+      if (!meta || meta.operation !== 'PARKING_EXIT') {
+        continue;
+      }
+      const changes = batchResults[i]?.meta?.changes ?? 0;
+      if (changes === 0) {
+        const latest = await context.env.DB.prepare(
+          'SELECT status FROM parking_transactions WHERE id = ? LIMIT 1'
+        )
+          .bind(meta.transactionId)
+          .first<{ status: string }>();
+        if (latest?.status === 'COMPLETED' && !skippedAlreadyCompleted.includes(meta.idempotencyKey)) {
+          skippedAlreadyCompleted.push(meta.idempotencyKey);
+        }
+      }
+    }
   }
 
   let updatedActiveShift: ShiftRecord | null = null;
@@ -450,5 +492,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       .run();
   }
 
-  return jsonResponse({ syncedKeys, failed, activeShift: updatedActiveShift }, 200);
+  return jsonResponse(
+    {
+      syncedKeys,
+      skipped_already_completed: skippedAlreadyCompleted,
+      failed,
+      activeShift: updatedActiveShift,
+    },
+    200
+  );
 };

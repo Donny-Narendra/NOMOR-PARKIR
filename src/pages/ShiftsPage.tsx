@@ -206,6 +206,13 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
     } catch (err) {
       if (!(err instanceof ApiClientError)) {
         await openShiftOffline();
+      } else if (err.status === 409 && err.activeShift) {
+        const existingShift = err.activeShift;
+        await offlineDb.local_active_shift.put({ key: 'current', shift: existingShift });
+        setActiveShift(existingShift);
+        onActiveShiftChange(existingShift);
+        setActualCashInput(String(existingShift.expected_cash));
+        setSuccessMessage('Shift OPEN yang sudah aktif pada akun ini berhasil dimuat.');
       } else {
         setErrorMessage(err.message);
       }

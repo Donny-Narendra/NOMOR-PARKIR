@@ -1,11 +1,11 @@
-import { getAuthenticatedUser } from '../_lib/auth-middleware';
-import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
+import { authenticateRequest } from '../_lib/auth-middleware';
+import { jsonResponse, type ApiContext } from '../_lib/types';
 
 export const onRequestGet = async (context: ApiContext): Promise<Response> => {
-  const user = await getAuthenticatedUser(context);
-  if (!user) {
-    return errorResponse('Belum login.', 401);
+  const auth = await authenticateRequest(context);
+  if (!auth.ok) {
+    return auth.response;
   }
 
-  return jsonResponse({ user }, 200);
+  return jsonResponse({ user: auth.user }, 200);
 };

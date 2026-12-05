@@ -26,13 +26,20 @@ import type {
   VehicleType,
 } from '../types/domain';
 
+export const SESSION_REPLACED_EVENT = 'nomor-parkir:session-replaced';
+export const SESSION_REPLACED_CODE = 'SESSION_REPLACED';
+
 export class ApiClientError extends Error {
   readonly status: number;
+  readonly code?: string;
+  readonly activeShift?: ShiftRecord;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string, activeShift?: ShiftRecord) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
+    this.code = code;
+    this.activeShift = activeShift;
   }
 }
 
@@ -48,15 +55,34 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     let message = `Permintaan gagal (HTTP ${response.status})`;
+    let code: string | undefined;
+    let activeShift: ShiftRecord | undefined;
     try {
       const errBody = (await response.json()) as Partial<ApiErrorResponse>;
       if (typeof errBody.error === 'string' && errBody.error.length > 0) {
         message = errBody.error;
       }
+      if (typeof errBody.code === 'string' && errBody.code.length > 0) {
+        code = errBody.code;
+      }
+      if (errBody.activeShift && typeof errBody.activeShift === 'object') {
+        activeShift = errBody.activeShift;
+      }
     } catch {
       // Ignore invalid JSON error bodies
     }
-    throw new ApiClientError(message, response.status);
+    if (
+      response.status === 401 &&
+      code === SESSION_REPLACED_CODE &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent<{ message: string }>(SESSION_REPLACED_EVENT, {
+          detail: { message },
+        })
+      );
+    }
+    throw new ApiClientError(message, response.status, code, activeShift);
   }
 
   return (await response.json()) as T;

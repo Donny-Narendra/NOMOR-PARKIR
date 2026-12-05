@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 8 Verified
+> **Current Phase**: Phase 9 Verified
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -14,6 +14,7 @@
 - [x] Cetak instan 1 klik di HP Android untuk printer thermal Bluetooth Classic/SPP & BLE (`58mm`/`80mm`) secara 100% offline via jembatan RawBT (`rawbt:base64,...`) tanpa mengubah D1 API, Dexie.js, maupun mode cetak PC (`webusb`, `bluetooth`, `browser_kiosk`).
 - [x] Admin UI **Bersihkan Rincian Bulan Lama (Safe D1 Purge)** khusus role `ADMIN` dengan 4 pengaman server-side agar kuota Cloudflare D1 tetap di bawah 500 MB tanpa memengaruhi angka laporan di `monthly_summaries`.
 - [x] Admin UI **Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1** khusus role `ADMIN` (tanpa soft delete, tanpa `VACUUM`, fail-safe auto-backup `.xlsx` client-side, serta kartu monitoring pemakaian D1 terhadap batas 500 MB).
+- [x] **Multi-Device Safeguards**: Single-Session Login (1-row PK lookup D1 + `SESSION_REPLACED` aman offline tanpa menghapus `sync_queue`), Anti-Double Exit (`409 Conflict` & idempotent `skipped_already_completed`), Anti-Double Open Shift (`409` + data shift aktif), dan Nomor Karcis 6 digit angka murni (`[1-9][1-9]` + `0001`–`9999`).
 
 ## Phases
 
@@ -93,3 +94,13 @@
 - Generator backup Excel client-side (`src/utils/exportMonthBackupXlsx.ts`) menggunakan `xlsx` (SheetJS) dengan 2 worksheet (`Rangkuman Bulanan` + baris Total & `Rincian Transaksi` dengan nominal bertipe `number` dan auto-fit column width)
 - Kartu Informasi **"Penyimpanan Database (Cloudflare D1)"** (`src/components/D1StorageCard.tsx`, khusus `ADMIN`) di `ReportsPage.tsx` lengkap dengan progress bar dinamis (Hijau `< 60%`, Amber `60%–85%`, Merah `> 85%`), rincian jumlah baris, tombol aksi langsung dengan badge baris siap hapus, dan auto-refresh pasca purge
 - Pembaruan modal konfirmasi Hard Delete (`src/components/PurgeOldDetailsModal.tsx`) dengan peringatan permanen, alur progres 2 tahap fail-safe (unduh `.xlsx` -> jeda `500ms` -> hard delete), dan verifikasi empiris (`npm run typecheck`, `npm run build`, uji `curl` D1 lokal, dan uji unduh `.xlsx`)
+
+### Phase 9: Multi-Device Safeguards: Single-Session Login, Anti-Double Exit & 2-Digit Numeric Device Prefix
+**Status**: ✅ Verified
+**Objective**: Mencegah konflik data shift, pembayaran keluar ganda, dan bentrok nomor karcis apabila satu akun tidak sengaja digunakan di lebih dari satu perangkat secara bersamaan, dengan tetap menjaga efisiensi kuota Cloudflare D1 (1 row read via Primary Key lookup), keamanan antrean offline `Dexie.js` (`sync_queue`), serta format nomor karcis 6 digit angka murni.
+**Deliverables**:
+- Migrasi Cloudflare D1 `migrations/0004_add_active_session.sql` (`ALTER TABLE users ADD COLUMN active_session_id TEXT;`) diterapkan ke D1 lokal
+- Pengaman Single-Session Login di `/functions/api/auth/*` & `auth-middleware.ts` (`sid` di JWT `jose`, Primary Key lookup `SELECT active_session_id, is_active FROM users WHERE id = ?`, HTTP `401` dengan `code: 'SESSION_REPLACED'`, serta conditional NULL saat logout)
+- Penanganan `SESSION_REPLACED` di Frontend (`src/lib/api.ts`, `useOfflineSync.ts`, `AuthContext.tsx`, `LoginPage.tsx`, `App.tsx`) yang menghentikan auto-retry tanpa menghapus `sync_queue` di IndexedDB dan menampilkan peringatan jelas di halaman Login
+- Validasi atomik Anti-Double Exit (`POST /api/parking/exit` dengan `WHERE id = ? AND status = 'PARKED'` & `meta.changes` -> `409 Conflict`), sinkronisasi batch idempoten (`POST /api/sync/batch` dengan `skipped_already_completed`), dan Anti-Double Open Shift (`POST /api/shifts/open` -> `409 Conflict` beserta data shift `OPEN`)
+- Helper identitas perangkat `src/utils/devicePrefix.ts` (`11`–`99`, regex `/^[1-9][1-9]$/`, reset harian `0001`–`9999`), generator nomor karcis 6 digit angka murni online & offline (tanpa `PK` dan tanpa `-`), pengaturan prefix di `PrinterConfigTab.tsx`, serta kompatibilitas pencarian Pos Keluar (`F2`) dan cetak thermal (WebUSB, Browser Print, RawBT)

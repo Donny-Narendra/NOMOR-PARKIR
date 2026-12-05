@@ -15,6 +15,11 @@ import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
+import {
+  getNextDailyTicketNumber,
+  getOrCreateDevicePrefix,
+  syncLocalDailySequence,
+} from '../utils/devicePrefix';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
 import { printViaRawBT } from '../utils/rawbtPrinter';
 import type {
@@ -239,9 +244,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
     const saveOfflineEntry = async (): Promise<void> => {
       const txId = crypto.randomUUID();
-      const entryTime = new Date().toISOString();
-      const ticketSuffix = String(Math.floor(1000 + Math.random() * 9000));
-      const ticketNumber = `PK-OFF-${ticketSuffix}`;
+      const now = new Date();
+      const entryTime = now.toISOString();
+      const ticketNumber = getNextDailyTicketNumber(now);
       const billingMonth = entryTime.slice(0, 7);
 
       const offlineTx: ParkingTransaction = {
@@ -313,7 +318,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       const { transaction } = await api.parking.entry({
         plate_number: cleanPlate,
         vehicle_type_id: selectedVehicle.id,
+        device_prefix: getOrCreateDevicePrefix(),
       });
+      syncLocalDailySequence(transaction.ticket_number);
 
       await offlineDb.local_parked.put(transaction);
       setPlateNumber('');
@@ -820,7 +827,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari Nomor Karcis atau Plat Nomor..."
+                placeholder="Cari No. Karcis (110001) atau Plat Nomor..."
                 className="w-full min-h-[48px] pl-11 pr-14 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
               />
               <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded border border-[#E2E8F0] bg-[#FFFFFF] font-mono-tabular text-[11px] font-bold text-[#475569] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">

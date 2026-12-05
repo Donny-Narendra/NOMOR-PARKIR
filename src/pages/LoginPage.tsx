@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Lock, ParkingSquare, User, WifiOff } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Eye, EyeOff, Lock, ParkingSquare, User, WifiOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { offlineDb } from '../db/offlineDb';
 
 export const LoginPage: React.FC = () => {
-  const { login } = useAuth();
+  const { login, sessionReplacedMessage } = useAuth();
   const [username, setUsername] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingQueueCount, setPendingQueueCount] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -24,6 +26,23 @@ export const LoginPage: React.FC = () => {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void offlineDb.sync_queue
+      .count()
+      .then((count) => {
+        if (!cancelled) {
+          setPendingQueueCount(count);
+        }
+      })
+      .catch(() => {
+        // Ignore IndexedDB read errors on login screen
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionReplacedMessage]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -74,6 +93,24 @@ export const LoginPage: React.FC = () => {
                 Mode Offline Aktif — Login diverifikasi menggunakan data lokal untuk akun yang pernah
                 masuk di perangkat ini.
               </span>
+            </div>
+          )}
+
+          {sessionReplacedMessage && (
+            <div
+              role="alert"
+              className="mb-5 p-3.5 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] text-sm font-medium flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-5 h-5 shrink-0 text-[#D97706] mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <p className="font-bold leading-snug">{sessionReplacedMessage}</p>
+                {pendingQueueCount > 0 && (
+                  <p className="text-xs text-[#92400E] leading-relaxed">
+                    {pendingQueueCount} transaksi offline tetap tersimpan aman di perangkat dan akan
+                    disinkronkan setelah login ulang.
+                  </p>
+                )}
+              </div>
             </div>
           )}
 

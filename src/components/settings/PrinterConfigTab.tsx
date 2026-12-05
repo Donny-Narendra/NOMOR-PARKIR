@@ -21,11 +21,15 @@ import {
   type ConnectedPrinterStatus,
 } from '../../lib/printer';
 import { formatRupiahPlain, type PrintableTicketData } from '../../lib/thermalEscPos';
+import {
+  getOrCreateDevicePrefix,
+  isValidDevicePrefix,
+  setDevicePrefix,
+} from '../../utils/devicePrefix';
 import { isAndroidDevice } from '../../utils/rawbtPrinter';
 import type { PrinterPaperWidth, PrinterPrintMode, ThermalPrinterConfig } from '../../types/domain';
 
-const SAMPLE_TICKET: PrintableTicketData = {
-  ticketNumber: 'PK-0842',
+const SAMPLE_TICKET_BASE: Omit<PrintableTicketData, 'ticketNumber'> = {
   plateNumber: 'B 1234 XYZ',
   vehicleName: 'Mobil Pribadi',
   entryTimeFormatted: '09:15 WIB',
@@ -34,6 +38,10 @@ const SAMPLE_TICKET: PrintableTicketData = {
 
 export const PrinterConfigTab: React.FC = () => {
   const [config, setConfig] = useState<ThermalPrinterConfig>(() => loadPrinterConfig());
+  const [devicePrefixInput, setDevicePrefixInput] = useState<string>(() =>
+    getOrCreateDevicePrefix()
+  );
+  const [prefixError, setPrefixError] = useState<string | null>(null);
   const [connStatus, setConnStatus] = useState<ConnectedPrinterStatus>(() =>
     getConnectedPrinterStatus()
   );
@@ -41,16 +49,42 @@ export const PrinterConfigTab: React.FC = () => {
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
 
+  const activePreviewPrefix = isValidDevicePrefix(devicePrefixInput)
+    ? devicePrefixInput.trim()
+    : getOrCreateDevicePrefix();
+  const sampleTicket: PrintableTicketData = {
+    ...SAMPLE_TICKET_BASE,
+    ticketNumber: `${activePreviewPrefix}0001`,
+  };
+
   const refreshStatus = (): void => {
     setConnStatus(getConnectedPrinterStatus());
   };
 
+  const validateAndPersistSettings = (): boolean => {
+    const trimmed = devicePrefixInput.trim();
+    if (!isValidDevicePrefix(trimmed)) {
+      const msg =
+        'Kode prefix harus 2 digit angka 1–9 tanpa angka 0 (contoh: 11 untuk Pos 1, 12 untuk Pos 2).';
+      setPrefixError(msg);
+      setFeedback({ ok: false, text: msg });
+      return false;
+    }
+    const savedPrefix = setDevicePrefix(trimmed);
+    setDevicePrefixInput(savedPrefix);
+    setPrefixError(null);
+    savePrinterConfig(config);
+    return true;
+  };
+
   const handleSave = (e: React.FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
-    savePrinterConfig(config);
+    if (!validateAndPersistSettings()) {
+      return;
+    }
     setFeedback({
       ok: true,
-      text: 'Konfigurasi printer thermal berhasil disimpan di perangkat ini.',
+      text: 'Konfigurasi printer thermal & kode prefix perangkat berhasil disimpan.',
     });
   };
 
@@ -74,11 +108,13 @@ export const PrinterConfigTab: React.FC = () => {
   };
 
   const handleTestPrint = async (): Promise<void> => {
-    savePrinterConfig(config);
+    if (!validateAndPersistSettings()) {
+      return;
+    }
     setIsPrinting(true);
     setFeedback(null);
     try {
-      const result = await printParkingTicket(SAMPLE_TICKET, config);
+      const result = await printParkingTicket(sampleTicket, config);
       refreshStatus();
       setFeedback({ ok: result.ok, text: result.message });
     } finally {
@@ -340,6 +376,49 @@ export const PrinterConfigTab: React.FC = () => {
             </div>
           </div>
 
+          {/* Kode Prefix Perangkat */}
+          <div>
+            <label
+              htmlFor="device-prefix-input"
+              className="block text-sm font-semibold text-[#0F172A] mb-1.5"
+            >
+              Kode Prefix Perangkat (2 Angka: 11–99)
+            </label>
+            <input
+              id="device-prefix-input"
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
+              value={devicePrefixInput}
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 2);
+                setDevicePrefixInput(digitsOnly);
+                if (digitsOnly.length === 0 || !isValidDevicePrefix(digitsOnly)) {
+                  setPrefixError(
+                    'Kode prefix harus 2 digit angka 1–9 tanpa angka 0 (contoh: 11 untuk Pos 1, 12 untuk Pos 2).'
+                  );
+                } else {
+                  setPrefixError(null);
+                }
+              }}
+              placeholder="11"
+              className={`w-full sm:w-40 min-h-[44px] px-3.5 rounded-lg border font-mono-tabular text-base font-bold tracking-widest text-[#0F172A] focus:outline-none ${
+                prefixError
+                  ? 'border-[#DC2626] bg-[#FEF2F2] focus:border-[#DC2626]'
+                  : 'border-[#E2E8F0] bg-[#FFFFFF] focus:border-[#2563EB]'
+              }`}
+            />
+            <p className="text-xs text-[#475569] mt-1.5">
+              Menentukan 2 digit awal nomor karcis 6 digit di perangkat ini (Pos 1 = 11, Pos 2 =
+              12, tanpa angka 0).
+            </p>
+            {prefixError && (
+              <p role="alert" className="text-xs font-semibold text-[#DC2626] mt-1">
+                {prefixError}
+              </p>
+            )}
+          </div>
+
           {/* Nama Tempat Wisata */}
           <div>
             <label
@@ -425,23 +504,23 @@ export const PrinterConfigTab: React.FC = () => {
               <div className="space-y-1.5 border-b border-dashed border-[#475569] pb-3 mb-3">
                 <div className="flex justify-between">
                   <span className="text-[#475569]">No. Karcis</span>
-                  <span className="font-bold">{SAMPLE_TICKET.ticketNumber}</span>
+                  <span className="font-bold">{sampleTicket.ticketNumber}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#475569]">Plat Nomor</span>
-                  <span className="font-bold">{SAMPLE_TICKET.plateNumber}</span>
+                  <span className="font-bold">{sampleTicket.plateNumber}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#475569]">Kendaraan</span>
-                  <span>{SAMPLE_TICKET.vehicleName}</span>
+                  <span>{sampleTicket.vehicleName}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#475569]">Jam Masuk</span>
-                  <span>{SAMPLE_TICKET.entryTimeFormatted}</span>
+                  <span>{sampleTicket.entryTimeFormatted}</span>
                 </div>
                 <div className="flex justify-between pt-1.5 border-t border-dotted border-[#CBD5E1] text-sm">
                   <span className="font-bold">TARIF</span>
-                  <span className="font-bold">{formatRupiahPlain(SAMPLE_TICKET.amount)}</span>
+                  <span className="font-bold">{formatRupiahPlain(sampleTicket.amount)}</span>
                 </div>
               </div>
 
@@ -456,7 +535,7 @@ export const PrinterConfigTab: React.FC = () => {
                     />
                   ))}
                 </div>
-                <span className="text-[10px] tracking-widest mt-1">{SAMPLE_TICKET.ticketNumber}</span>
+                <span className="text-[10px] tracking-widest mt-1">{sampleTicket.ticketNumber}</span>
               </div>
 
               <div className="text-center border-t border-dashed border-[#475569] pt-3">
