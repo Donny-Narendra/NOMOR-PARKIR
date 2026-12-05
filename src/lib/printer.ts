@@ -1,4 +1,4 @@
-import type { PrinterPrintMode, ThermalPrinterConfig } from '../types/domain';
+import type { PaymentMethod, PrinterPrintMode, ThermalPrinterConfig } from '../types/domain';
 import {
   buildEscPosTicketBytes,
   formatRupiahPlain,
@@ -379,11 +379,135 @@ export async function connectPrinterDevice(
   };
 }
 
+function formatPaymentMethodLabel(method: PaymentMethod): string {
+  switch (method) {
+    case 'CASH':
+      return 'Tunai';
+    case 'QRIS':
+      return 'QRIS Statis';
+    case 'VIP':
+      return 'Gratis / VIP';
+  }
+}
+
+export function buildBrowserPrintReceiptHtml(
+  ticket: PrintableTicketData,
+  config: ThermalPrinterConfig
+): string {
+  const is80mm = config.paperWidth === '80mm';
+  const widthCss = is80mm ? '80mm' : '58mm';
+  const ticketFontSize = is80mm ? '36px' : '30px';
+  const ticketLetterSpacing = is80mm ? '0.18em' : '0.12em';
+  const venueName = (config.venueName.trim() || 'WISATA ALAM TELAGA BIRU').toUpperCase();
+  const subtitle = ticket.receiptType === 'EXIT' ? 'STRUK KELUAR PARKIR' : 'KARCIS PARKIR RESMI';
+  const footerMessage = config.footerMessage.trim() || 'Terima kasih atas kunjungan Anda.';
+  const isVipTicket = Boolean(ticket.isVip || ticket.paymentMethod === 'VIP');
+  const tarifText = isVipTicket ? 'GRATIS / VIP' : formatRupiahPlain(ticket.amount);
+
+  const exitRowsHtml = [
+    ticket.exitTimeFormatted && ticket.exitTimeFormatted.trim().length > 0
+      ? `<div class="row"><span>Jam Keluar</span><span>${escapeHtml(ticket.exitTimeFormatted)}</span></div>`
+      : '',
+    ticket.paymentMethod
+      ? `<div class="row"><span>Metode</span><span>${escapeHtml(formatPaymentMethodLabel(ticket.paymentMethod))}</span></div>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n    ');
+
+  const vipReasonRowHtml =
+    isVipTicket && ticket.vipReason && ticket.vipReason.trim().length > 0
+      ? `<div class="row vip-reason"><span>Alasan VIP</span><span>${escapeHtml(ticket.vipReason.trim())}</span></div>`
+      : '';
+
+  return `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    @page { size: ${widthCss} auto; margin: 2mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      width: ${widthCss};
+      margin: 0 auto;
+      padding: 6px;
+      color: #000000;
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    @media print {
+      body {
+        width: ${widthCss};
+        margin: 0;
+        padding: 2mm;
+      }
+    }
+    .center { text-align: center; }
+    .bold { font-weight: 700; }
+    .uppercase { text-transform: uppercase; }
+    .venue-title { font-size: 13px; font-weight: 700; text-transform: uppercase; }
+    .subtitle { font-size: 11px; margin-top: 2px; }
+    .divider-double { border-top: 2px solid #000000; margin: 8px 0; }
+    .divider-dashed { border-top: 1px dashed #000000; margin: 8px 0; }
+    .hero { text-align: center; padding: 4px 0; }
+    .ticket-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.22em;
+      padding-left: 0.22em;
+      margin-bottom: 4px;
+    }
+    .ticket-number {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: ${ticketFontSize};
+      font-weight: 800;
+      letter-spacing: ${ticketLetterSpacing};
+      padding-left: ${ticketLetterSpacing};
+      line-height: 1.05;
+      white-space: nowrap;
+      text-align: center;
+    }
+    .details { display: flex; flex-direction: column; gap: 4px; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .total { font-size: 14px; font-weight: 700; }
+    .vip-reason { margin-top: 4px; font-size: 10px; }
+    .footer { text-align: center; font-size: 11px; line-height: 1.35; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div class="venue-title">${escapeHtml(venueName)}</div>
+    <div class="subtitle">${escapeHtml(subtitle)}</div>
+  </div>
+  <div class="divider-double"></div>
+  <div class="hero">
+    <div class="ticket-label">NO. KARCIS</div>
+    <div class="ticket-number">${escapeHtml(ticket.ticketNumber.toUpperCase())}</div>
+  </div>
+  <div class="divider-double"></div>
+  <div class="details">
+    <div class="row"><span>Plat Nomor</span><span class="bold uppercase">${escapeHtml(ticket.plateNumber.toUpperCase())}</span></div>
+    <div class="row"><span>Kendaraan</span><span>${escapeHtml(ticket.vehicleName)}</span></div>
+    <div class="row"><span>Jam Masuk</span><span>${escapeHtml(ticket.entryTimeFormatted)}</span></div>
+    ${exitRowsHtml}
+  </div>
+  <div class="divider-dashed"></div>
+  <div class="row total"><span>TARIF</span><span>${escapeHtml(tarifText)}</span></div>
+  ${vipReasonRowHtml}
+  <div class="divider-dashed"></div>
+  <div class="footer">${escapeHtml(footerMessage)}</div>
+</body>
+</html>`;
+}
+
 export function printViaBrowserKiosk(
   ticket: PrintableTicketData,
   config: ThermalPrinterConfig
 ): { ok: boolean; message: string } {
-  const widthCss = config.paperWidth === '80mm' ? '80mm' : '58mm';
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -399,42 +523,7 @@ export function printViaBrowserKiosk(
     return { ok: false, message: 'Gagal membuka jendela cetak browser.' };
   }
 
-  const html = `<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="utf-8" />
-  <style>
-    @page { size: ${widthCss} auto; margin: 2mm; }
-    body {
-      font-family: 'JetBrains Mono', monospace;
-      width: ${widthCss};
-      margin: 0 auto;
-      padding: 6px;
-      color: #000000;
-      font-size: 11px;
-      line-height: 1.4;
-    }
-    .center { text-align: center; }
-    .bold { font-weight: 700; }
-    .divider { border-top: 1px dashed #000000; margin: 6px 0; }
-    .row { display: flex; justify-content: space-between; gap: 8px; }
-    .total { font-size: 13px; font-weight: 700; }
-  </style>
-</head>
-<body>
-  <div class="center bold">${escapeHtml(config.venueName.toUpperCase())}</div>
-  <div class="center">KARCIS PARKIR RESMI</div>
-  <div class="divider"></div>
-  <div class="row"><span>No. Karcis</span><span class="bold">${escapeHtml(ticket.ticketNumber)}</span></div>
-  <div class="row"><span>Plat Nomor</span><span class="bold">${escapeHtml(ticket.plateNumber)}</span></div>
-  <div class="row"><span>Kendaraan</span><span>${escapeHtml(ticket.vehicleName)}</span></div>
-  <div class="row"><span>Jam Masuk</span><span>${escapeHtml(ticket.entryTimeFormatted)}</span></div>
-  <div class="divider"></div>
-  <div class="row total"><span>TARIF</span><span>${escapeHtml(formatRupiahPlain(ticket.amount))}</span></div>
-  <div class="divider"></div>
-  <div class="center">${escapeHtml(config.footerMessage)}</div>
-</body>
-</html>`;
+  const html = buildBrowserPrintReceiptHtml(ticket, config);
 
   doc.open();
   doc.write(html);

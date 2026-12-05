@@ -32,7 +32,7 @@ import type { PrinterPaperWidth, PrinterPrintMode, ThermalPrinterConfig } from '
 const SAMPLE_TICKET_BASE: Omit<PrintableTicketData, 'ticketNumber'> = {
   plateNumber: 'B 1234 XYZ',
   vehicleName: 'Mobil Pribadi',
-  entryTimeFormatted: '09:15 WIB',
+  entryTimeFormatted: '05/12 08.48 WIB',
   amount: 5000,
 };
 
@@ -54,7 +54,7 @@ export const PrinterConfigTab: React.FC = () => {
     : getOrCreateDevicePrefix();
   const sampleTicket: PrintableTicketData = {
     ...SAMPLE_TICKET_BASE,
-    ticketNumber: `${activePreviewPrefix}0001`,
+    ticketNumber: `${activePreviewPrefix}0004`,
   };
 
   const refreshStatus = (): void => {
@@ -494,51 +494,56 @@ export const PrinterConfigTab: React.FC = () => {
           >
             <div className="thermal-edge-top" />
             <div className="bg-[#FFFFFF] px-4 py-5 font-mono-tabular text-[#0F172A] text-xs leading-relaxed border-x border-[#E2E8F0]">
-              <div className="text-center border-b border-dashed border-[#475569] pb-3 mb-3">
+              {/* 1. Header */}
+              <div className="text-center border-b-2 border-solid border-[#0F172A] pb-3 mb-3">
                 <p className="font-bold text-sm tracking-tight uppercase">
                   {config.venueName.trim() || 'NAMA TEMPAT WISATA'}
                 </p>
                 <p className="text-[11px] text-[#475569] mt-0.5">KARCIS PARKIR RESMI</p>
               </div>
 
+              {/* 2. Hero Block — Nomor Karcis */}
+              <div className="text-center border-b-2 border-solid border-[#0F172A] pb-3.5 mb-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.25em] pl-[0.25em] text-[#475569] mb-1.5">
+                  NO. KARCIS
+                </p>
+                <p
+                  className={
+                    config.paperWidth === '80mm'
+                      ? 'text-4xl font-mono font-extrabold tracking-[0.18em] pl-[0.18em] leading-none whitespace-nowrap tabular-nums text-[#0F172A]'
+                      : 'text-3xl font-mono font-extrabold tracking-[0.12em] pl-[0.12em] leading-none whitespace-nowrap tabular-nums text-[#0F172A]'
+                  }
+                >
+                  {sampleTicket.ticketNumber}
+                </p>
+              </div>
+
+              {/* 3. Blok Detail Kendaraan */}
               <div className="space-y-1.5 border-b border-dashed border-[#475569] pb-3 mb-3">
-                <div className="flex justify-between">
-                  <span className="text-[#475569]">No. Karcis</span>
-                  <span className="font-bold">{sampleTicket.ticketNumber}</span>
-                </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-[#475569]">Plat Nomor</span>
-                  <span className="font-bold">{sampleTicket.plateNumber}</span>
+                  <span className="font-bold uppercase">{sampleTicket.plateNumber}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-[#475569]">Kendaraan</span>
                   <span>{sampleTicket.vehicleName}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-[#475569]">Jam Masuk</span>
                   <span>{sampleTicket.entryTimeFormatted}</span>
                 </div>
-                <div className="flex justify-between pt-1.5 border-t border-dotted border-[#CBD5E1] text-sm">
-                  <span className="font-bold">TARIF</span>
-                  <span className="font-bold">{formatRupiahPlain(sampleTicket.amount)}</span>
-                </div>
               </div>
 
-              {/* Minimalist Barcode */}
-              <div className="flex flex-col items-center justify-center py-2 mb-3">
-                <div aria-hidden="true" className="flex items-end gap-[2px] h-9 px-3">
-                  {[2, 4, 1, 3, 2, 1, 4, 2, 3, 1, 2, 4, 1, 3, 2].map((barWidth, idx) => (
-                    <div
-                      key={idx}
-                      style={{ width: `${barWidth}px` }}
-                      className="h-full bg-[#0F172A]"
-                    />
-                  ))}
-                </div>
-                <span className="text-[10px] tracking-widest mt-1">{sampleTicket.ticketNumber}</span>
+              {/* 4. Blok Tarif */}
+              <div className="flex justify-between items-center font-bold text-sm border-b border-dashed border-[#475569] pb-3 mb-3">
+                <span>TARIF</span>
+                <span>
+                  {sampleTicket.isVip ? 'GRATIS / VIP' : formatRupiahPlain(sampleTicket.amount)}
+                </span>
               </div>
 
-              <div className="text-center border-t border-dashed border-[#475569] pt-3">
+              {/* 5. Footer */}
+              <div className="text-center pt-0.5">
                 <p className="text-[11px] leading-snug">
                   {config.footerMessage.trim() || 'Terima kasih atas kunjungan Anda.'}
                 </p>

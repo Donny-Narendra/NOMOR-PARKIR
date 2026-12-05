@@ -27,6 +27,7 @@ export const ESC_POS_ALIGN_CENTER = [0x1b, 0x61, 0x01] as const;
 export const ESC_POS_BOLD_ON = [0x1b, 0x45, 0x01] as const;
 export const ESC_POS_BOLD_OFF = [0x1b, 0x45, 0x00] as const;
 export const ESC_POS_DOUBLE_HEIGHT_ON = [0x1d, 0x21, 0x01] as const;
+export const ESC_POS_TRIPLE_SIZE_ON = [0x1d, 0x21, 0x22] as const;
 export const ESC_POS_NORMAL_SIZE = [0x1d, 0x21, 0x00] as const;
 export const ESC_POS_FEED_LINES = [0x1b, 0x64, 0x04] as const;
 export const ESC_POS_PARTIAL_CUT = [0x1d, 0x56, 0x41, 0x03] as const;
@@ -117,7 +118,8 @@ export function buildEscPosTicket(
 ): Uint8Array {
   const encoder = new TextEncoder();
   const width = getPaperCharWidth(options.paperWidth);
-  const divider = '-'.repeat(width);
+  const doubleDivider = '='.repeat(width);
+  const dashedDivider = '-'.repeat(width);
   const chunks: Uint8Array[] = [];
 
   const pushBytes = (bytes: readonly number[]): void => {
@@ -144,19 +146,24 @@ export function buildEscPosTicket(
   }
   pushBytes(ESC_POS_BOLD_OFF);
   pushLine(subtitle);
-  pushLine(divider);
+  pushLine(doubleDivider);
 
-  // 3. Bold + Double Height for Nomor Karcis & Plat Nomor
+  // 3. Hero Block: Nomor Karcis (Center, Bold, 3x Width & 3x Height)
+  pushBytes(ESC_POS_ALIGN_CENTER);
+  pushLine('NO. KARCIS');
+  pushBytes(ESC_POS_ALIGN_CENTER);
   pushBytes(ESC_POS_BOLD_ON);
-  pushBytes(ESC_POS_DOUBLE_HEIGHT_ON);
+  pushBytes(ESC_POS_TRIPLE_SIZE_ON);
   pushLine(sanitizeAscii(ticket.ticketNumber).toUpperCase());
-  pushLine(sanitizeAscii(ticket.plateNumber).toUpperCase());
   pushBytes(ESC_POS_NORMAL_SIZE);
   pushBytes(ESC_POS_BOLD_OFF);
-  pushLine(divider);
+  pushLine(doubleDivider);
 
-  // 4. Left align details (Vehicle, Entry/Exit Time, Payment/Rate/VIP)
+  // 4. Left align details (2-column: Plat Nomor, Kendaraan, Jam Masuk, optional Exit/Payment)
   pushBytes(ESC_POS_ALIGN_LEFT);
+  pushBytes(ESC_POS_BOLD_ON);
+  pushLine(formatKeyValueLine('Plat Nomor', ticket.plateNumber.toUpperCase(), width));
+  pushBytes(ESC_POS_BOLD_OFF);
   pushLine(formatKeyValueLine('Kendaraan', ticket.vehicleName, width));
   pushLine(formatKeyValueLine('Jam Masuk', ticket.entryTimeFormatted, width));
 
@@ -168,30 +175,26 @@ export function buildEscPosTicket(
     pushLine(formatKeyValueLine('Metode', formatPaymentMethodLabel(ticket.paymentMethod), width));
   }
 
-  pushLine(divider);
+  pushLine(dashedDivider);
 
-  if (isVipTicket) {
-    pushBytes(ESC_POS_BOLD_ON);
-    pushLine(formatKeyValueLine('STATUS', 'VIP (GRATIS)', width));
-    pushBytes(ESC_POS_BOLD_OFF);
-    if (ticket.vipReason && ticket.vipReason.trim().length > 0) {
-      pushLine(formatKeyValueLine('Alasan VIP', ticket.vipReason.trim(), width));
-    }
-  } else {
-    pushBytes(ESC_POS_BOLD_ON);
-    pushLine(formatKeyValueLine('TARIF FLAT', formatRupiahPlain(ticket.amount), width));
-    pushBytes(ESC_POS_BOLD_OFF);
+  // 5. Blok Tarif (2-column, Bold)
+  const tarifDisplay = isVipTicket ? 'GRATIS / VIP' : formatRupiahPlain(ticket.amount);
+  pushBytes(ESC_POS_BOLD_ON);
+  pushLine(formatKeyValueLine('TARIF', tarifDisplay, width));
+  pushBytes(ESC_POS_BOLD_OFF);
+  if (isVipTicket && ticket.vipReason && ticket.vipReason.trim().length > 0) {
+    pushLine(formatKeyValueLine('Alasan VIP', ticket.vipReason.trim(), width));
   }
 
-  pushLine(divider);
+  pushLine(dashedDivider);
 
-  // 5. Center align Footer
+  // 6. Center align Footer
   pushBytes(ESC_POS_ALIGN_CENTER);
   for (const line of wrapTextLines(footerText, width)) {
     pushLine(line);
   }
 
-  // 6. Line feed (4 lines) + Partial Cut (0x1D, 0x56, 0x41, 0x03)
+  // 7. Line feed (4 lines) + Partial Cut (0x1D, 0x56, 0x41, 0x03)
   pushBytes(ESC_POS_FEED_LINES);
   pushBytes(ESC_POS_PARTIAL_CUT);
 

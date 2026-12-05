@@ -56,6 +56,20 @@ function formatTimeWib(iso: string): string {
   })} WIB`;
 }
 
+function formatTicketDateTimeWib(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const datePart = date.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+  });
+  const timePart = date.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${datePart} ${timePart} WIB`;
+}
+
 export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   activeShift,
   isOnline,
@@ -304,7 +318,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         ticketNumber: offlineTx.ticket_number,
         plateNumber: offlineTx.plate_number,
         vehicleName: offlineTx.vehicle_name,
-        entryTimeFormatted: formatTimeWib(offlineTx.entry_time),
+        entryTimeFormatted: formatTicketDateTimeWib(offlineTx.entry_time),
         amount: offlineTx.flat_rate,
         receiptType: 'ENTRY',
       });
@@ -340,7 +354,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         ticketNumber: transaction.ticket_number,
         plateNumber: transaction.plate_number,
         vehicleName: transaction.vehicle_name,
-        entryTimeFormatted: formatTimeWib(transaction.entry_time),
+        entryTimeFormatted: formatTicketDateTimeWib(transaction.entry_time),
         amount: transaction.flat_rate,
         receiptType: 'ENTRY',
       });
@@ -410,8 +424,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         ticketNumber: selectedExitTx.ticket_number,
         plateNumber: selectedExitTx.plate_number,
         vehicleName: selectedExitTx.vehicle_name,
-        entryTimeFormatted: formatTimeWib(selectedExitTx.entry_time),
-        exitTimeFormatted: formatTimeWib(exitTime),
+        entryTimeFormatted: formatTicketDateTimeWib(selectedExitTx.entry_time),
+        exitTimeFormatted: formatTicketDateTimeWib(exitTime),
         amount: paymentMethod === 'VIP' ? 0 : selectedExitTx.flat_rate,
         paymentMethod,
         isVip: paymentMethod === 'VIP',
@@ -453,8 +467,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         ticketNumber: res.transaction.ticket_number,
         plateNumber: res.transaction.plate_number,
         vehicleName: res.transaction.vehicle_name,
-        entryTimeFormatted: formatTimeWib(res.transaction.entry_time),
-        exitTimeFormatted: formatTimeWib(res.transaction.exit_time ?? new Date().toISOString()),
+        entryTimeFormatted: formatTicketDateTimeWib(res.transaction.entry_time),
+        exitTimeFormatted: formatTicketDateTimeWib(
+          res.transaction.exit_time ?? new Date().toISOString()
+        ),
         amount: res.transaction.amount,
         paymentMethod: res.transaction.payment_method ?? paymentMethod,
         isVip: res.transaction.is_vip === 1 || res.transaction.payment_method === 'VIP',
