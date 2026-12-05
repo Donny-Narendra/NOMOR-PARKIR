@@ -13,6 +13,8 @@ export interface EscPosTicketPayload {
   isVip?: boolean;
   vipReason?: string | null;
   receiptType?: ReceiptType;
+  isReprint?: boolean;
+  reprintTime?: string;
 }
 
 export interface EscPosBuilderOptions {
@@ -146,6 +148,14 @@ export function buildEscPosTicket(
   }
   pushBytes(ESC_POS_BOLD_OFF);
   pushLine(subtitle);
+  if (ticket.isReprint === true) {
+    pushBytes(ESC_POS_ALIGN_CENTER);
+    pushBytes(ESC_POS_BOLD_ON);
+    for (const line of wrapTextLines('*** [CETAK ULANG / DUPLIKAT] ***', width)) {
+      pushLine(line);
+    }
+    pushBytes(ESC_POS_BOLD_OFF);
+  }
   pushLine(doubleDivider);
 
   // 3. Hero Block: Nomor Karcis (Center, Bold, 3x Width & 3x Height)
@@ -190,6 +200,11 @@ export function buildEscPosTicket(
 
   // 6. Center align Footer
   pushBytes(ESC_POS_ALIGN_CENTER);
+  if (ticket.isReprint === true && ticket.reprintTime && ticket.reprintTime.trim().length > 0) {
+    for (const line of wrapTextLines(`Dicetak ulang: ${ticket.reprintTime.trim()}`, width)) {
+      pushLine(line);
+    }
+  }
   for (const line of wrapTextLines(footerText, width)) {
     pushLine(line);
   }

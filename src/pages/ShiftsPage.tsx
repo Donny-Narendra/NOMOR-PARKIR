@@ -1,22 +1,34 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Lock,
+  MessageCircle,
   PlayCircle,
   RefreshCw,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
+import { loadPrinterConfig } from '../lib/printer';
 import type { ShiftId, ShiftRecord, ShiftStatus, UserPublic } from '../types/domain';
+import { isOvernightParked } from '../utils/parkingDuration';
+import {
+  buildShiftRecapText,
+  copyRecapToClipboard,
+  openWhatsAppRecap,
+} from '../utils/whatsappShiftRecap';
 
 interface ShiftsPageProps {
   user: UserPublic;
   onActiveShiftChange: (shift: ShiftRecord | null) => void;
   onQueueChanged?: () => Promise<void>;
   onOpenAuditLog?: (shiftId?: number) => void;
+  onOpenPosOvernight?: () => void;
 }
 
 type StatusFilter = 'ALL' | 'CLOSED' | 'VERIFIED';
@@ -40,6 +52,10 @@ function formatDateTimeWib(iso: string | null): string {
   })} WIB`;
 }
 
+function resolvePlaceName(): string {
+  return loadPrinterConfig().venueName.trim() || 'NOMOR-PARKIR';
+}
+
 function getStatusBadgeClass(status: ShiftStatus): string {
   switch (status) {
     case 'OPEN':
@@ -56,11 +72,13 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
   onActiveShiftChange,
   onQueueChanged,
   onOpenAuditLog,
+  onOpenPosOvernight,
 }) => {
   const canVerify = user.role === 'ADMIN' || user.role === 'PENGAWAS';
 
   const [activeShift, setActiveShift] = useState<ShiftRecord | null>(null);
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
+  const [overnightCount, setOvernightCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -79,6 +97,9 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
   const [dateFilter, setDateFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [verifyingId, setVerifyingId] = useState<ShiftId | null>(null);
+  const [lastVerifiedShift, setLastVerifiedShift] = useState<ShiftRecord | null>(null);
+  const [copyToastMessage, setCopyToastMessage] = useState<string | null>(null);
+  const [copiedShiftId, setCopiedShiftId] = useState<ShiftId | null>(null);
 
   const loadFromLocalShiftCache = useCallback(async (): Promise<void> => {
     const cached = await offlineDb.local_active_shift.get('current');
@@ -139,10 +160,63 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
     void loadShifts();
   }, [loadShifts]);
 
+  useEffect(() => {
+    if (!canVerify) {
+      setOvernightCount(0);
+      return;
+    }
+
+    let isMounted = true;
+    const loadOvernightCountOnce = async (): Promise<void> => {
+      try {
+        const parked = navigator.onLine
+          ? (await api.parking.active()).transactions
+          : await offlineDb.local_parked.toArray();
+        if (!isMounted) return;
+        const count = parked.filter((tx) => isOvernightParked(tx.entry_time)).length;
+        setOvernightCount(count);
+      } catch {
+        try {
+          const cached = await offlineDb.local_parked.toArray();
+          if (!isMounted) return;
+          setOvernightCount(cached.filter((tx) => isOvernightParked(tx.entry_time)).length);
+        } catch {
+          if (isMounted) setOvernightCount(0);
+        }
+      }
+    };
+
+    void loadOvernightCountOnce();
+    return () => {
+      isMounted = false;
+    };
+  }, [canVerify]);
+
+  useEffect(() => {
+    if (!copyToastMessage) return;
+    const timerId = window.setTimeout(() => {
+      setCopyToastMessage(null);
+    }, 3000);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [copyToastMessage]);
+
+  useEffect(() => {
+    if (copiedShiftId === null) return;
+    const timerId = window.setTimeout(() => {
+      setCopiedShiftId(null);
+    }, 2500);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [copiedShiftId]);
+
   const handleOpenShift = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
+    setLastVerifiedShift(null);
 
     const openingCash = Number.parseInt(openingCashInput, 10);
     if (!Number.isFinite(openingCash) || openingCash < 0) {
@@ -228,6 +302,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
     if (!activeShift) return;
     setErrorMessage(null);
     setSuccessMessage(null);
+    setLastVerifiedShift(null);
 
     if (typeof activeShift.id === 'string') {
       setErrorMessage(
@@ -261,13 +336,38 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
     }
   };
 
+  const handleShareWhatsApp = (shift: ShiftRecord): void => {
+    const recapText = buildShiftRecapText(shift, resolvePlaceName());
+    openWhatsAppRecap(recapText);
+  };
+
+  const handleCopyShiftRecap = async (shift: ShiftRecord): Promise<void> => {
+    const recapText = buildShiftRecapText(shift, resolvePlaceName());
+    const copied = await copyRecapToClipboard(recapText);
+    if (copied) {
+      setCopiedShiftId(shift.id);
+      setCopyToastMessage('Rekap shift berhasil disalin ke clipboard');
+    } else {
+      setErrorMessage('Gagal menyalin rekap shift ke clipboard.');
+    }
+  };
+
   const handleVerifyShift = async (shiftId: ShiftId): Promise<void> => {
     if (typeof shiftId !== 'number') return;
+    const prevShift = shifts.find((item) => item.id === shiftId);
     setErrorMessage(null);
     setSuccessMessage(null);
+    setLastVerifiedShift(null);
     setVerifyingId(shiftId);
     try {
-      await api.shifts.verify(shiftId);
+      const { shift: verifiedShift } = await api.shifts.verify(shiftId);
+      const mergedVerifiedShift: ShiftRecord = {
+        ...verifiedShift,
+        cancelled_count: verifiedShift.cancelled_count ?? prevShift?.cancelled_count ?? 0,
+        pending_review_count:
+          verifiedShift.pending_review_count ?? prevShift?.pending_review_count ?? 0,
+      };
+      setLastVerifiedShift(mergedVerifiedShift);
       setSuccessMessage(`Shift #${shiftId} berhasil diverifikasi.`);
       await loadShifts();
     } catch (err) {
@@ -298,10 +398,94 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
       {successMessage && (
         <div
           role="status"
-          className="p-4 rounded-lg border border-[#16A34A]/40 bg-[#DCFCE7] text-sm font-semibold text-[#14532D] flex items-center gap-2.5"
+          className="p-4 rounded-lg border border-[#16A34A]/40 bg-[#DCFCE7] text-sm font-semibold text-[#14532D] flex flex-wrap items-center justify-between gap-3"
         >
-          <CheckCircle2 className="w-5 h-5 shrink-0 text-[#16A34A]" />
-          <span>{successMessage}</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 className="w-5 h-5 shrink-0 text-[#16A34A]" />
+            <span>{successMessage}</span>
+          </div>
+
+          {canVerify && lastVerifiedShift && (
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => handleShareWhatsApp(lastVerifiedShift)}
+                className="flex-1 sm:flex-initial min-h-[40px] px-3.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>Bagikan Rekap ke WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyShiftRecap(lastVerifiedShift)}
+                className="min-h-[40px] px-3 rounded-lg border border-[#16A34A]/40 bg-white hover:bg-[#F0FDF4] text-[#14532D] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {copiedShiftId === lastVerifiedShift.id ? (
+                  <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>Salin Teks</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessMessage(null);
+                  setLastVerifiedShift(null);
+                }}
+                aria-label="Tutup notifikasi verifikasi"
+                className="min-h-[40px] min-w-[40px] rounded-lg hover:bg-[#BBF7D0]/60 text-[#14532D] inline-flex items-center justify-center transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {copyToastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-40 px-4 py-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold shadow-lg flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#4ADE80]" />
+            <span className="truncate">{copyToastMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCopyToastMessage(null)}
+            aria-label="Tutup notifikasi salin"
+            className="text-[#94A3B8] hover:text-white shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {canVerify && overnightCount > 0 && (
+        <div
+          role="status"
+          className="p-4 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start sm:items-center gap-2.5 text-sm font-semibold min-w-0">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-[#D97706] mt-0.5 sm:mt-0" />
+            <span>
+              Terdapat <span className="font-mono-tabular font-bold">{overnightCount}</span>{' '}
+              kendaraan berstatus PARKED lebih dari 24 jam. Periksa di Pos Parkir untuk memastikan
+              tidak ada karcis yang lupa diproses keluar.
+            </span>
+          </div>
+          {onOpenPosOvernight && (
+            <button
+              type="button"
+              onClick={onOpenPosOvernight}
+              className="min-h-[40px] px-3.5 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-bold shrink-0 transition-colors"
+            >
+              Periksa Menginap (&gt;24 Jam) &rarr;
+            </button>
+          )}
         </div>
       )}
 
@@ -693,6 +877,43 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
                         </span>
                       </button>
                     )}
+
+                    {canVerify && shift.status === 'VERIFIED' && (
+                      <div className="space-y-2 pt-1">
+                        {shift.verified_by_name && (
+                          <p className="text-xs text-[#475569]">
+                            Terverifikasi oleh{' '}
+                            <span className="font-semibold text-[#0F172A]">
+                              {shift.verified_by_name}
+                            </span>
+                          </p>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleShareWhatsApp(shift)}
+                            className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <MessageCircle className="w-4 h-4 shrink-0" />
+                            <span>Rekap WA</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyShiftRecap(shift)}
+                            aria-label="Salin Teks"
+                            title="Salin Teks"
+                            className="shrink-0 min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            {copiedShiftId === shift.id ? (
+                              <Check className="w-4 h-4 text-[#16A34A]" />
+                            ) : (
+                              <Copy className="w-4 h-4 text-[#475569]" />
+                            )}
+                            <span>Salin Teks</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -813,6 +1034,38 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
                                 {verifyingId === shift.id ? 'Memverifikasi...' : 'Verifikasi'}
                               </span>
                             </button>
+                          ) : shift.status === 'VERIFIED' ? (
+                            <div className="flex flex-col items-end gap-1">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleShareWhatsApp(shift)}
+                                  className="min-h-[36px] px-2.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Rekap WA</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyShiftRecap(shift)}
+                                  aria-label="Salin Teks"
+                                  title="Salin Teks"
+                                  className="min-h-[36px] px-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#334155] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                                >
+                                  {copiedShiftId === shift.id ? (
+                                    <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Salin Teks</span>
+                                </button>
+                              </div>
+                              {shift.verified_by_name && (
+                                <span className="text-[11px] text-[#475569]">
+                                  Oleh {shift.verified_by_name}
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-xs text-[#475569]">
                               {shift.verified_by_name ? `Oleh ${shift.verified_by_name}` : '-'}

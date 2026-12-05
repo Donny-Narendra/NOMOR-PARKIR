@@ -248,3 +248,95 @@ test('isAndroidDevice and non-Android printViaRawBT warning behavior', () => {
   assert.ok(result.message.includes('Android'));
   assert.ok((result.byteLength ?? 0) > 0);
 });
+
+test('escposBuilder emits DUPLIKAT banner and reprintTime only when isReprint is true (58mm & 80mm)', () => {
+  for (const paperWidth of ['58mm', '80mm'] as const) {
+    const normalBytes = buildEscPosTicket(
+      { ...SAMPLE_ENTRY_TICKET, isReprint: false, reprintTime: '05/12 10:15' },
+      {
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Simpan karcis ini.',
+      }
+    );
+    const normalDecoded = new TextDecoder().decode(normalBytes);
+    assert.ok(!normalDecoded.includes('CETAK ULANG'));
+    assert.ok(!normalDecoded.includes('DUPLIKAT'));
+    assert.ok(!normalDecoded.includes('Dicetak ulang:'));
+
+    const reprintBytes = buildEscPosTicket(
+      { ...SAMPLE_ENTRY_TICKET, isReprint: true, reprintTime: '05/12 10:15' },
+      {
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Simpan karcis ini.',
+      }
+    );
+    const reprintDecoded = new TextDecoder().decode(reprintBytes);
+    assert.ok(reprintDecoded.includes('*** [CETAK ULANG / DUPLIKAT] ***'));
+    assert.ok(reprintDecoded.includes('Dicetak ulang: 05/12 10:15'));
+
+    const subtitleIdx = reprintDecoded.indexOf('KARCIS PARKIR RESMI');
+    const badgeIdx = reprintDecoded.indexOf('*** [CETAK ULANG / DUPLIKAT] ***');
+    const heroLabelIdx = reprintDecoded.indexOf('NO. KARCIS');
+    const reprintTimeIdx = reprintDecoded.indexOf('Dicetak ulang: 05/12 10:15');
+    const footerIdx = reprintDecoded.indexOf('Simpan karcis ini.');
+    assert.ok(subtitleIdx !== -1 && badgeIdx > subtitleIdx && heroLabelIdx > badgeIdx);
+    assert.ok(reprintTimeIdx > heroLabelIdx && footerIdx > reprintTimeIdx);
+
+    const expectedBadgeBytes = [
+      ...ESC_POS_ALIGN_CENTER,
+      ...ESC_POS_BOLD_ON,
+      ...Array.from(new TextEncoder().encode('*** [CETAK ULANG / DUPLIKAT] ***\n')),
+      ...ESC_POS_BOLD_OFF,
+    ];
+    assert.ok(containsSubsequence(reprintBytes, expectedBadgeBytes));
+
+    const expectedHeroSequence = [
+      ...ESC_POS_ALIGN_CENTER,
+      ...ESC_POS_BOLD_ON,
+      ...ESC_POS_TRIPLE_SIZE_ON,
+      ...Array.from(new TextEncoder().encode('110004\n')),
+      ...ESC_POS_NORMAL_SIZE,
+      ...ESC_POS_BOLD_OFF,
+    ];
+    assert.ok(containsSubsequence(reprintBytes, expectedHeroSequence));
+  }
+});
+
+test('buildBrowserPrintReceiptHtml renders DUPLIKAT badge and reprintTime only when isReprint is true', () => {
+  for (const paperWidth of ['58mm', '80mm'] as const) {
+    const normalHtml = buildBrowserPrintReceiptHtml(
+      { ...SAMPLE_ENTRY_TICKET, isReprint: false, reprintTime: '05/12 10:15' },
+      {
+        mode: 'browser_kiosk',
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Simpan karcis ini.',
+      }
+    );
+    assert.ok(!normalHtml.includes('[CETAK ULANG / DUPLIKAT]'));
+    assert.ok(!normalHtml.includes('Dicetak ulang:'));
+
+    const reprintHtml = buildBrowserPrintReceiptHtml(
+      { ...SAMPLE_ENTRY_TICKET, isReprint: true, reprintTime: '05/12 10:15' },
+      {
+        mode: 'browser_kiosk',
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Simpan karcis ini.',
+      }
+    );
+    assert.ok(reprintHtml.includes('[CETAK ULANG / DUPLIKAT]'));
+    assert.ok(reprintHtml.includes('Dicetak ulang: 05/12 10:15'));
+    assert.ok(reprintHtml.includes('>110004<'));
+
+    const subtitlePos = reprintHtml.indexOf('KARCIS PARKIR RESMI');
+    const badgePos = reprintHtml.indexOf('[CETAK ULANG / DUPLIKAT]');
+    const heroPos = reprintHtml.indexOf('>110004<');
+    const reprintTimePos = reprintHtml.indexOf('Dicetak ulang: 05/12 10:15');
+    const footerPos = reprintHtml.indexOf('Simpan karcis ini.');
+    assert.ok(subtitlePos !== -1 && badgePos > subtitlePos && heroPos > badgePos);
+    assert.ok(reprintTimePos > heroPos && footerPos > reprintTimePos);
+  }
+});

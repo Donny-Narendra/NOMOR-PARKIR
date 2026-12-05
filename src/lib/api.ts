@@ -19,6 +19,8 @@ import type {
   PurgeableMonthItem,
   PurgePayload,
   PurgeResponse,
+  ReprintParkingPayload,
+  ReprintParkingResponse,
   ReviewExceptionPayload,
   RollupPayload,
   RollupResponse,
@@ -193,6 +195,11 @@ export const api = {
           body: JSON.stringify(payload),
         }
       ),
+    reprint: (payload: ReprintParkingPayload): Promise<ReprintParkingResponse> =>
+      requestJson<ReprintParkingResponse>('/api/parking/reprint', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   },
   audit: {
     listExceptions: (params?: {

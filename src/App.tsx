@@ -29,6 +29,11 @@ const AuthenticatedWorkspace: React.FC = () => {
   const { user, isLoading, isOfflineSession, needsReauth, reauthenticate, requireReauth, logout } =
     useAuth();
   const [activeNav, setActiveNav] = useState<NavSection>('pos');
+  const [posParkedFilter, setPosParkedFilter] = useState<'all' | 'overnight'>(() => {
+    if (typeof window === 'undefined') return 'all';
+    const params = new URLSearchParams(window.location.search);
+    return params.get('filter') === 'overnight' ? 'overnight' : 'all';
+  });
   const [reportsTab, setReportsTab] = useState<'summary' | 'audit'>('summary');
   const [auditShiftId, setAuditShiftId] = useState<number | null>(null);
   const [activeShift, setActiveShift] = useState<ShiftRecord | null>(null);
@@ -105,6 +110,18 @@ const AuthenticatedWorkspace: React.FC = () => {
   useEffect(() => {
     void syncActiveShift();
   }, [syncActiveShift]);
+
+  const handleParkedFilterChange = useCallback((nextFilter: 'all' | 'overnight'): void => {
+    setPosParkedFilter(nextFilter);
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (nextFilter === 'overnight') {
+      url.searchParams.set('filter', 'overnight');
+    } else {
+      url.searchParams.delete('filter');
+    }
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
 
   const handleReauthSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -211,6 +228,8 @@ const AuthenticatedWorkspace: React.FC = () => {
           activeShift={activeShift}
           isOnline={offlineSync.isOnline}
           lastSyncAt={offlineSync.lastSyncAt}
+          initialParkedFilter={posParkedFilter}
+          onParkedFilterChange={handleParkedFilterChange}
           onQueueChanged={offlineSync.refreshQueueCount}
           onActiveShiftChange={setActiveShift}
           onGoToShifts={() => setActiveNav('shifts')}
@@ -225,6 +244,10 @@ const AuthenticatedWorkspace: React.FC = () => {
             setAuditShiftId(shiftId ?? null);
             setReportsTab('audit');
             setActiveNav('reports');
+          }}
+          onOpenPosOvernight={() => {
+            handleParkedFilterChange('overnight');
+            setActiveNav('pos');
           }}
         />
       )}

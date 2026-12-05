@@ -105,6 +105,7 @@ export interface ParkingTransaction {
   cancel_reason?: string | null;
   cancelled_by?: number | null;
   cancelled_at?: string | null;
+  reprint_count?: number;
   billing_month: string;
   created_at: string;
 }
@@ -120,6 +121,16 @@ export interface ParkingExitPayload {
   transaction_id: string;
   payment_method: PaymentMethod;
   vip_reason?: string;
+}
+
+export interface ReprintParkingPayload {
+  transaction_id: string;
+}
+
+export interface ReprintParkingResponse {
+  ok: boolean;
+  transaction_id: string;
+  updated: boolean;
 }
 
 export type PrinterPrintMode = 'webusb' | 'bluetooth' | 'browser_kiosk' | 'RAWBT';

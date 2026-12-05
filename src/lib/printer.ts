@@ -419,6 +419,14 @@ export function buildBrowserPrintReceiptHtml(
     isVipTicket && ticket.vipReason && ticket.vipReason.trim().length > 0
       ? `<div class="row vip-reason"><span>Alasan VIP</span><span>${escapeHtml(ticket.vipReason.trim())}</span></div>`
       : '';
+  const isReprintTicket = ticket.isReprint === true;
+  const reprintBadgeHtml = isReprintTicket
+    ? '<div class="reprint-badge">[CETAK ULANG / DUPLIKAT]</div>'
+    : '';
+  const reprintTimeHtml =
+    isReprintTicket && ticket.reprintTime && ticket.reprintTime.trim().length > 0
+      ? `<div class="reprint-time">Dicetak ulang: ${escapeHtml(ticket.reprintTime.trim())}</div>`
+      : '';
 
   return `<!doctype html>
 <html lang="id">
@@ -449,6 +457,7 @@ export function buildBrowserPrintReceiptHtml(
     .uppercase { text-transform: uppercase; }
     .venue-title { font-size: 13px; font-weight: 700; text-transform: uppercase; }
     .subtitle { font-size: 11px; margin-top: 2px; }
+    .reprint-badge { font-size: 11px; font-weight: 700; margin-top: 3px; letter-spacing: 0.04em; }
     .divider-double { border-top: 2px solid #000000; margin: 8px 0; }
     .divider-dashed { border-top: 1px dashed #000000; margin: 8px 0; }
     .hero { text-align: center; padding: 4px 0; }
@@ -476,12 +485,14 @@ export function buildBrowserPrintReceiptHtml(
     .total { font-size: 14px; font-weight: 700; }
     .vip-reason { margin-top: 4px; font-size: 10px; }
     .footer { text-align: center; font-size: 11px; line-height: 1.35; }
+    .reprint-time { font-size: 10px; margin-bottom: 3px; }
   </style>
 </head>
 <body>
   <div class="center">
     <div class="venue-title">${escapeHtml(venueName)}</div>
     <div class="subtitle">${escapeHtml(subtitle)}</div>
+    ${reprintBadgeHtml}
   </div>
   <div class="divider-double"></div>
   <div class="hero">
@@ -499,7 +510,7 @@ export function buildBrowserPrintReceiptHtml(
   <div class="row total"><span>TARIF</span><span>${escapeHtml(tarifText)}</span></div>
   ${vipReasonRowHtml}
   <div class="divider-dashed"></div>
-  <div class="footer">${escapeHtml(footerMessage)}</div>
+  <div class="footer">${reprintTimeHtml}${escapeHtml(footerMessage)}</div>
 </body>
 </html>`;
 }

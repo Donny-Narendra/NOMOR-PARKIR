@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 10 Complete
+> **Current Phase**: Phase 13 Complete
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -16,6 +16,9 @@
 - [x] Admin UI **Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1** khusus role `ADMIN` (tanpa soft delete, tanpa `VACUUM`, fail-safe auto-backup `.xlsx` client-side, serta kartu monitoring pemakaian D1 terhadap batas 500 MB).
 - [x] **Multi-Device Safeguards**: Single-Session Login (1-row PK lookup D1 + `SESSION_REPLACED` aman offline tanpa menghapus `sync_queue`), Anti-Double Exit (`409 Conflict` & idempotent `skipped_already_completed`), Anti-Double Open Shift (`409` + data shift aktif), dan Nomor Karcis 6 digit angka murni (`[1-9][1-9]` + `0001`–`9999`).
 - [x] **Log Audit Pembatalan (`CANCELLED`) & Karcis Gratis/VIP**: Pencatatan wajib alasan, petugas pelaksana, nominal tarif yang batal/digratiskan pada tabel permanen `exception_audit_logs` (tahan hard delete), dukungan offline `sync_queue` (`CANCEL`), serta verifikasi/persetujuan `PENGAWAS` & `ADMIN` (`PENDING_REVIEW` -> `APPROVED` / `FLAGGED`).
+- [x] **Cetak Ulang Karcis (Reprint) dengan Label DUPLIKAT**: Cetak ulang karcis berstatus `PARKED` langsung dari daftar **SEDANG PARKIR** secara 100% offline dengan label seragam `[CETAK ULANG / DUPLIKAT]` di Browser Print (`@media print`), WebUSB/Web Bluetooth (ESC/POS), dan Bluetooth Android (RawBT), cooldown 2 detik, serta pencatatan audit ringan `reprint_count` non-blocking.
+- [x] **Peringatan Kendaraan Menginap (PARKED > 24 Jam)**: Deteksi durasi parkir lintas hari 100% di sisi browser (zero extra D1 cost, tanpa migrasi SQL, tanpa API polling — UI timer lokal 60 detik), filter pill `Menginap >24 Jam`, badge peringatan Amber di Desktop & Mobile (`390px`), banner info di panel pembayaran keluar, serta indikator ringkas untuk Pengawas/Admin di Manajemen Shift dengan tautan cepat `?filter=overnight`.
+- [x] **Ringkasan Tutup Shift 1-Klik ke WhatsApp**: Tombol **Rekap WA** (`https://wa.me/?text=...`, tanpa API pihak ketiga, zero extra D1 cost, tanpa migrasi SQL) dan **Salin Teks** pada halaman Manajemen Shift khusus `PENGAWAS` & `ADMIN` untuk shift berstatus `VERIFIED` (serta tombol cepat tepat setelah klik **Verifikasi Shift**), lengkap dengan format Rupiah, selisih kas (`COCOK`/`KURANG`/`LEBIH`), total pendapatan (`Tunai Sistem + QRIS`), audit VIP & Pembatalan, dan responsif di Desktop hingga Mobile Android (`390px`).
 
 ## Phases
 
@@ -115,3 +118,28 @@
 - UI Workspace Pos Parkir (`PosWorkspacePage.tsx` + `CancelTicketModal.tsx`) dengan tombol sekunder "Batalkan" & modal alasan wajib, serta integrasi badge audit di `ShiftsPage.tsx`
 - Halaman/Tab **Log Audit Pembatalan & VIP** khusus `PENGAWAS` & `ADMIN` (3 kartu ringkasan, filter bar responsif, Export Excel `.xlsx`, tabel desktop & card list mobile dengan aksi cepat "Setujui" & "Tandai Mencurigakan", terhubung dari link "Lihat Audit" di Kartu KPI VIP `ReportsPage.tsx`)
 - Verifikasi empiris (`npm run typecheck`, `npm run typecheck:functions`, `npm run build`, uji `curl` D1 lokal, `EXPLAIN QUERY PLAN` menggunakan `idx_audit_month_type`, dan responsivitas `390px`/`768px`/`1440px`)
+
+### Phase 11: Cetak Ulang Karcis (Reprint) dengan Label DUPLIKAT
+**Status**: ✅ Complete
+**Objective**: Memungkinkan petugas mencetak ulang karcis kendaraan yang masih berstatus `PARKED` langsung dari daftar **SEDANG PARKIR** secara 100% offline (tanpa membuat transaksi baru atau mengubah `ticket_number`), dengan penanda audit `[CETAK ULANG / DUPLIKAT]` yang konsisten di seluruh mode cetak (`browser_kiosk`, `webusb`, `bluetooth`, dan `RAWBT`), menjaga Hero Block Nomor Karcis 6 digit tetap utuh di kertas `58mm` & `80mm`, serta pencatatan audit ringan `reprint_count` non-blocking.
+**Deliverables**:
+- Pembaruan ESC/POS byte builder (`src/utils/escposBuilder.ts`) & Browser Print HTML (`src/lib/printer.ts`) dengan parameter opsional `isReprint?: boolean` dan `reprintTime?: string` (penanda `*** [CETAK ULANG / DUPLIKAT] ***` / `[CETAK ULANG / DUPLIKAT]` di bawah `KARCIS PARKIR RESMI` dan `Dicetak ulang: DD/MM HH:mm` di atas footer)
+- Unit test otomatis di `tests/escposRawbt.test.ts` untuk `isReprint: false` vs `isReprint: true` pada `58mm` & `80mm` (ESC/POS dan Browser Print)
+- Migrasi Cloudflare D1 `migrations/0006_add_reprint_count.sql` (`reprint_count INTEGER NOT NULL DEFAULT 0`), endpoint ringan `POST /api/parking/reprint` (`functions/api/parking/reprint.ts`, 1 row write), tipe domain ketat (`src/types/domain.ts`), dan method client `api.parking.reprint` (`src/lib/api.ts`)
+- Tombol **Cetak Ulang** responsif di `src/pages/PosWorkspacePage.tsx` (ikon printer + tooltip di tabel Desktop, tombol kompak di Card List Mobile Android tanpa overflow), toast notifikasi cepat, cooldown 2 detik anti-double-click, dan fire-and-forget audit saat online
+
+### Phase 12: Peringatan Kendaraan Menginap (PARKED > 24 Jam)
+**Status**: ✅ Complete
+**Objective**: Menambahkan badge peringatan warna Amber dan filter khusus **"Menginap (>24 Jam)"** pada daftar **SEDANG PARKIR** di Workspace Pos Parkir serta indikator ringkas bagi Pengawas/Admin di Manajemen Shift agar kendaraan yang menginap lintas hari atau karcis yang lupa diproses keluar segera terdeteksi, 100% dihitung di sisi browser (zero extra D1 query, tanpa migrasi SQL, tanpa API polling).
+**Deliverables**:
+- Helper durasi parkir murni (`src/utils/parkingDuration.ts`: `OVERNIGHT_THRESHOLD_MS`, `isOvernightParked`, `formatParkedDuration`, `formatEntryDateTimeShort`, `formatEntryDateTimeFull`) + unit test (`tests/parkingDuration.test.ts`)
+- Filter pill responsif (`Semua` & `Menginap >24 Jam` dengan aksen Amber + urutan terlama di atas), UI timer lokal 60 detik (`nowMs`, 0 API request), penanda baris/kartu Amber (`bg-amber-50/60`, `border-l-4 border-l-amber-500`, badge `Menginap • {durasi}`), dan banner info Amber di panel pembayaran keluar pada `src/pages/PosWorkspacePage.tsx`
+- Banner peringatan ringkas Amber untuk `PENGAWAS` & `ADMIN` di `src/pages/ShiftsPage.tsx` (1x baca saat mount dari `/api/parking/active` atau `Dexie.js` tanpa polling) dan dukungan tautan cepat `?filter=overnight` di `src/App.tsx`
+
+### Phase 13: Ringkasan Tutup Shift 1-Klik ke WhatsApp
+**Status**: ✅ Complete
+**Objective**: Menambahkan tombol **"Bagikan Rekap ke WhatsApp"** (**Rekap WA**) dan opsi **"Salin Teks"** pada halaman **Manajemen Shift** agar `PENGAWAS` dan `ADMIN` dapat langsung mengirim ringkasan shift yang sudah terverifikasi (`VERIFIED`) — termasuk sesaat setelah klik **Verifikasi Shift** — ke grup WhatsApp pengelola dalam 1 klik tanpa biaya API pihak ketiga, zero extra D1 query, tanpa migrasi SQL, dan tanpa tipe `any`.
+**Deliverables**:
+- Helper murni `src/utils/whatsappShiftRecap.ts` (`ShiftRecapInput`, `formatRupiahId`, `buildShiftRecapText`, `buildWhatsAppShareUrl`, `openWhatsAppRecap`, `copyRecapToClipboard`) dengan format markdown WhatsApp (`*tebal*`), fallback nama tempat wisata (`loadPrinterConfig().venueName` -> `NOMOR-PARKIR`), label selisih kas (`COCOK`/`KURANG`/`LEBIH`), `Total Pendapatan (Tunai Sistem + QRIS)`, audit `vip_count` & `cancelled_count`, serta baris catatan kondisional.
+- Unit test otomatis `tests/whatsappShiftRecap.test.ts` memverifikasi format Rupiah, selisih kas negatif/nol/positif, `vip_count` & `cancelled_count`, fallback `placeName`, serta keamanan encoding `encodeURIComponent` untuk `&`, `+`, dan `\n`.
+- Integrasi UI di `src/pages/ShiftsPage.tsx` khusus `PENGAWAS` & `ADMIN`: tombol hijau **Rekap WA** + tombol ikon **Salin Teks** (dengan toast *"Rekap shift berhasil disalin ke clipboard"*) pada Tabel Desktop & Card List Mobile (`390px`, tanpa horizontal overflow) untuk shift `VERIFIED`, serta tombol cepat **"Bagikan Rekap ke WhatsApp"** & **"Salin Teks"** tepat setelah sukses `POST /api/shifts/:id/verify`.

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Banknote,
   CheckCircle2,
+  Clock,
   Crown,
   Printer,
   QrCode,
@@ -23,6 +24,12 @@ import {
   syncLocalDailySequence,
 } from '../utils/devicePrefix';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
+import {
+  formatEntryDateTimeFull,
+  formatEntryDateTimeShort,
+  formatParkedDuration,
+  isOvernightParked,
+} from '../utils/parkingDuration';
 import { printViaRawBT } from '../utils/rawbtPrinter';
 import type {
   CancelReasonCategory,
@@ -36,6 +43,8 @@ interface PosWorkspacePageProps {
   activeShift: ShiftRecord | null;
   isOnline: boolean;
   lastSyncAt: number;
+  initialParkedFilter?: 'all' | 'overnight';
+  onParkedFilterChange?: (filter: 'all' | 'overnight') => void;
   onQueueChanged: () => Promise<void>;
   onActiveShiftChange: (shift: ShiftRecord | null) => void;
   onGoToShifts: () => void;
@@ -45,15 +54,6 @@ const VIP_REASONS = ['Staf', 'Warga Lokal', 'Tamu Undangan'] as const;
 
 function formatRupiah(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
-}
-
-function formatTimeWib(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${date.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })} WIB`;
 }
 
 function formatTicketDateTimeWib(iso: string): string {
@@ -70,10 +70,20 @@ function formatTicketDateTimeWib(iso: string): string {
   return `${datePart} ${timePart} WIB`;
 }
 
+function formatReprintTime(date: Date): string {
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${day}/${month} ${hours}:${minutes}`;
+}
+
 export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   activeShift,
   isOnline,
   lastSyncAt,
+  initialParkedFilter = 'all',
+  onParkedFilterChange,
   onQueueChanged,
   onActiveShiftChange,
   onGoToShifts,
@@ -81,6 +91,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const prevLastSyncAtRef = useRef<number>(lastSyncAt);
+  const reprintTimersRef = useRef<Map<string, number>>(new Map());
 
   // Master vehicles & active parked transactions
   const [vehicles, setVehicles] = useState<VehicleType[]>([]);
@@ -98,13 +109,18 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [vipReason, setVipReason] = useState<string>('');
   const [isSubmittingExit, setIsSubmittingExit] = useState<boolean>(false);
 
-  const [mobileTab, setMobileTab] = useState<'entry' | 'exit'>('entry');
+  const [mobileTab, setMobileTab] = useState<'entry' | 'exit'>(() =>
+    initialParkedFilter === 'overnight' ? 'exit' : 'entry'
+  );
+  const [parkedFilter, setParkedFilter] = useState<'all' | 'overnight'>(initialParkedFilter);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isMobilePaymentOpen, setIsMobilePaymentOpen] = useState<boolean>(false);
 
   const [lastCompletedExit, setLastCompletedExit] = useState<EscPosTicketPayload | null>(null);
   const [isPrintingExit, setIsPrintingExit] = useState<boolean>(false);
   const [cancellingTx, setCancellingTx] = useState<ParkingTransaction | null>(null);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState<boolean>(false);
+  const [reprintCooldownMap, setReprintCooldownMap] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const dispatchTicketPrint = async (
@@ -188,6 +204,30 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   }, [loadInitialData]);
 
   useEffect(() => {
+    const timersMap = reprintTimersRef.current;
+    return () => {
+      timersMap.forEach((timerId) => {
+        window.clearTimeout(timerId);
+      });
+      timersMap.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    setParkedFilter(initialParkedFilter);
+    if (initialParkedFilter === 'overnight') {
+      setMobileTab('exit');
+    }
+  }, [initialParkedFilter]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
     if (lastSyncAt > prevLastSyncAtRef.current && isOnline) {
       prevLastSyncAtRef.current = lastSyncAt;
       void loadInitialData();
@@ -196,15 +236,35 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   }, [lastSyncAt, isOnline, loadInitialData]);
 
+  const overnightCount = useMemo(() => {
+    return parkedList.filter((tx) => isOvernightParked(tx.entry_time, nowMs)).length;
+  }, [parkedList, nowMs]);
+
   const filteredParkedList = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
-    if (!q) return parkedList;
-    return parkedList.filter(
-      (tx) =>
+    const filtered = parkedList.filter((tx) => {
+      if (parkedFilter === 'overnight' && !isOvernightParked(tx.entry_time, nowMs)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         tx.ticket_number.toUpperCase().includes(q) ||
         tx.plate_number.toUpperCase().includes(q)
-    );
-  }, [parkedList, searchQuery]);
+      );
+    });
+
+    if (parkedFilter === 'overnight') {
+      return [...filtered].sort(
+        (a, b) => new Date(a.entry_time).getTime() - new Date(b.entry_time).getTime()
+      );
+    }
+    return filtered;
+  }, [parkedList, searchQuery, parkedFilter, nowMs]);
+
+  const handleSelectParkedFilter = (nextFilter: 'all' | 'overnight'): void => {
+    setParkedFilter(nextFilter);
+    onParkedFilterChange?.(nextFilter);
+  };
 
   // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
   useEffect(() => {
@@ -525,6 +585,55 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   };
 
+  const handleReprintTicket = async (tx: ParkingTransaction): Promise<void> => {
+    if (reprintCooldownMap[tx.id]) {
+      return;
+    }
+
+    const existingTimer = reprintTimersRef.current.get(tx.id);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+
+    setReprintCooldownMap((prev) => ({ ...prev, [tx.id]: true }));
+    const timerId = window.setTimeout(() => {
+      reprintTimersRef.current.delete(tx.id);
+      setReprintCooldownMap((prev) => {
+        const next = { ...prev };
+        delete next[tx.id];
+        return next;
+      });
+    }, 2000);
+    reprintTimersRef.current.set(tx.id, timerId);
+
+    setFeedback({
+      ok: true,
+      text: `Mencetak ulang karcis ${tx.ticket_number} [DUPLIKAT]...`,
+    });
+
+    const printRes = await dispatchTicketPrint({
+      ticketNumber: tx.ticket_number,
+      plateNumber: tx.plate_number,
+      vehicleName: tx.vehicle_name,
+      entryTimeFormatted: formatTicketDateTimeWib(tx.entry_time),
+      amount: tx.flat_rate,
+      receiptType: 'ENTRY',
+      isReprint: true,
+      reprintTime: formatReprintTime(new Date()),
+    });
+
+    if (!printRes.ok) {
+      setFeedback({
+        ok: false,
+        text: printRes.message,
+      });
+    }
+
+    if (isOnline) {
+      void api.parking.reprint({ transaction_id: tx.id }).catch(() => undefined);
+    }
+  };
+
   const renderPaymentCardBody = (): React.ReactNode => {
     if (!selectedExitTx) {
       return (
@@ -559,6 +668,20 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             </p>
           </div>
         </div>
+
+        {isOvernightParked(selectedExitTx.entry_time, nowMs) && (
+          <div className="p-3 rounded-lg border border-[#D97706]/40 bg-[#FEF3C7] text-[#92400E] text-xs font-semibold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706] mt-0.5" />
+            <span>
+              Kendaraan ini tercatat masuk sejak{' '}
+              <span className="font-mono-tabular font-bold">
+                {formatEntryDateTimeFull(selectedExitTx.entry_time)}
+              </span>{' '}
+              ({formatParkedDuration(selectedExitTx.entry_time, nowMs)}). Tarif tetap flat sesuai
+              kategori.
+            </span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
@@ -859,6 +982,56 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               </span>
             </div>
 
+            {/* Filter Pill Khusus */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectParkedFilter('all')}
+                className={`min-h-[38px] px-3 rounded-full text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                  parkedFilter === 'all'
+                    ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <span>Semua</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full font-mono-tabular text-[11px] font-bold ${
+                    parkedFilter === 'all'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#F1F5F9] text-[#0F172A]'
+                  }`}
+                >
+                  {parkedList.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectParkedFilter('overnight')}
+                className={`min-h-[38px] px-3 rounded-full text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                  parkedFilter === 'overnight'
+                    ? 'bg-[#D97706] border-[#D97706] text-white'
+                    : overnightCount > 0
+                      ? 'bg-amber-50 border-amber-400 text-amber-900 hover:bg-amber-100/70'
+                      : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>Menginap &gt;24 Jam</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full font-mono-tabular text-[11px] font-bold ${
+                    parkedFilter === 'overnight'
+                      ? 'bg-white/25 text-white'
+                      : overnightCount > 0
+                        ? 'bg-[#D97706] text-white'
+                        : 'bg-[#F1F5F9] text-[#475569]'
+                  }`}
+                >
+                  {overnightCount}
+                </span>
+              </button>
+            </div>
+
             {/* Mobile Card List (< md) */}
             <div className="md:hidden space-y-2.5">
               {isLoadingParked ? (
@@ -872,19 +1045,35 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               ) : (
                 filteredParkedList.map((tx) => {
                   const isPicked = selectedExitTx?.id === tx.id;
+                  const isOvernight = isOvernightParked(tx.entry_time, nowMs);
+                  const durationLabel = formatParkedDuration(tx.entry_time, nowMs);
                   return (
                     <div
                       key={tx.id}
                       className={`p-3.5 rounded-lg border transition-colors ${
+                        isOvernight ? 'border-l-4 border-l-amber-500 ' : ''
+                      }${
                         isPicked
-                          ? 'border-[#2563EB] bg-[#EFF6FF]/60'
-                          : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                          ? isOvernight
+                            ? 'border-[#2563EB] bg-amber-50/70'
+                            : 'border-[#2563EB] bg-[#EFF6FF]/60'
+                          : isOvernight
+                            ? 'border-[#E2E8F0] bg-amber-50/60'
+                            : 'border-[#E2E8F0] bg-[#FFFFFF]'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
-                            {tx.plate_number}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
+                              {tx.plate_number}
+                            </span>
+                            {isOvernight && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] font-mono-tabular text-[11px] font-bold">
+                                <AlertTriangle className="w-3 h-3 shrink-0 text-[#D97706]" />
+                                <span>Menginap • {durationLabel}</span>
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-[#475569] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span className="font-mono-tabular font-semibold text-[#0F172A]">
@@ -893,28 +1082,40 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                             <span>•</span>
                             <span>{tx.vehicle_name}</span>
                             <span>•</span>
-                            <span className="font-mono-tabular">{formatTimeWib(tx.entry_time)}</span>
+                            <span className="font-mono-tabular">
+                              {formatEntryDateTimeShort(tx.entry_time, nowMs)}
+                            </span>
                           </div>
                         </div>
+                      </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setCancellingTx(tx)}
-                            aria-label={`Batalkan karcis ${tx.ticket_number}`}
-                            className="min-h-[44px] px-3 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1 transition-colors"
-                          >
-                            <XCircle className="w-4 h-4" />
-                            <span>Batalkan</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectExitVehicle(tx)}
-                            className="min-h-[44px] px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors"
-                          >
-                            Proses Keluar
-                          </button>
-                        </div>
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(reprintCooldownMap[tx.id])}
+                          onClick={() => void handleReprintTicket(tx)}
+                          aria-label={`Cetak ulang karcis ${tx.ticket_number}`}
+                          className="min-h-[44px] px-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Printer className="w-4 h-4 shrink-0" />
+                          <span>Cetak Ulang</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancellingTx(tx)}
+                          aria-label={`Batalkan karcis ${tx.ticket_number}`}
+                          className="min-h-[44px] px-2.5 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors"
+                        >
+                          <XCircle className="w-4 h-4 shrink-0" />
+                          <span>Batalkan</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectExitVehicle(tx)}
+                          className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center justify-center transition-colors"
+                        >
+                          Proses Keluar
+                        </button>
                       </div>
                     </div>
                   );
@@ -951,25 +1152,53 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                     ) : (
                       filteredParkedList.map((tx) => {
                         const isPicked = selectedExitTx?.id === tx.id;
+                        const isOvernight = isOvernightParked(tx.entry_time, nowMs);
+                        const durationLabel = formatParkedDuration(tx.entry_time, nowMs);
                         return (
                           <tr
                             key={tx.id}
-                            className={
-                              isPicked ? 'bg-[#EFF6FF]/70' : 'hover:bg-[#F8FAFC] transition-colors'
-                            }
+                            className={`${
+                              isOvernight ? 'border-l-4 border-l-amber-500 ' : ''
+                            }${
+                              isPicked
+                                ? isOvernight
+                                  ? 'bg-amber-50/80'
+                                  : 'bg-[#EFF6FF]/70'
+                                : isOvernight
+                                  ? 'bg-amber-50/60 hover:bg-amber-50/90 transition-colors'
+                                  : 'hover:bg-[#F8FAFC] transition-colors'
+                            }`}
                           >
                             <td className="py-2.5 px-4 font-mono-tabular font-semibold text-[#0F172A]">
                               {tx.ticket_number}
                             </td>
                             <td className="py-2.5 px-4 font-mono-tabular font-bold text-[#0F172A]">
-                              {tx.plate_number}
+                              <div>{tx.plate_number}</div>
+                              {isOvernight && (
+                                <div className="mt-1">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] font-mono-tabular text-[11px] font-bold whitespace-nowrap">
+                                    <AlertTriangle className="w-3 h-3 shrink-0 text-[#D97706]" />
+                                    <span>Menginap • {durationLabel}</span>
+                                  </span>
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-4 text-[#475569]">{tx.vehicle_name}</td>
-                            <td className="py-2.5 px-4 font-mono-tabular text-xs text-[#475569]">
-                              {formatTimeWib(tx.entry_time)}
+                            <td className="py-2.5 px-4 font-mono-tabular text-xs text-[#475569] whitespace-nowrap">
+                              {formatEntryDateTimeShort(tx.entry_time, nowMs)}
                             </td>
                             <td className="py-2.5 px-4 text-right">
                               <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(reprintCooldownMap[tx.id])}
+                                  onClick={() => void handleReprintTicket(tx)}
+                                  title="Cetak Ulang Karcis"
+                                  aria-label={`Cetak ulang karcis ${tx.ticket_number}`}
+                                  className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] inline-flex items-center justify-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  <Printer className="w-4 h-4" />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setCancellingTx(tx)}
