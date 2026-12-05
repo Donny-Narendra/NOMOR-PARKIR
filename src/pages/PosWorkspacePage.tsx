@@ -1127,13 +1127,13 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             <div className="hidden md:block border border-[#E2E8F0] rounded-lg overflow-hidden">
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-left border-collapse">
-                  <thead className="sticky top-0 bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                  <thead className="sticky top-0 bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
                     <tr>
-                      <th className="py-3 px-4">No. Karcis</th>
-                      <th className="py-3 px-4">Plat Nomor</th>
-                      <th className="py-3 px-4">Jenis</th>
-                      <th className="py-3 px-4">Jam Masuk</th>
-                      <th className="py-3 px-4 text-right">Aksi</th>
+                      <th className="py-2.5 px-3">No. Karcis</th>
+                      <th className="py-2.5 px-2.5">Plat Nomor</th>
+                      <th className="py-2.5 px-2.5">Jenis</th>
+                      <th className="py-2.5 px-2.5">Masuk</th>
+                      <th className="py-2.5 px-3 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0] text-sm">
@@ -1169,10 +1169,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                                   : 'hover:bg-[#F8FAFC] transition-colors'
                             }`}
                           >
-                            <td className="py-2.5 px-4 font-mono-tabular font-semibold text-[#0F172A]">
+                            <td className="py-2.5 px-3 font-mono-tabular font-semibold text-[#0F172A] whitespace-nowrap">
                               {tx.ticket_number}
                             </td>
-                            <td className="py-2.5 px-4 font-mono-tabular font-bold text-[#0F172A]">
+                            <td className="py-2.5 px-2.5 font-mono-tabular font-bold text-[#0F172A]">
                               <div>{tx.plate_number}</div>
                               {isOvernight && (
                                 <div className="mt-1">
@@ -1183,35 +1183,36 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                                 </div>
                               )}
                             </td>
-                            <td className="py-2.5 px-4 text-[#475569]">{tx.vehicle_name}</td>
-                            <td className="py-2.5 px-4 font-mono-tabular text-xs text-[#475569] whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 text-xs text-[#475569]">{tx.vehicle_name}</td>
+                            <td className="py-2.5 px-2.5 font-mono-tabular text-xs text-[#475569] whitespace-nowrap">
                               {formatEntryDateTimeShort(tx.entry_time, nowMs)}
                             </td>
-                            <td className="py-2.5 px-4 text-right">
+                            <td className="py-2.5 px-3 text-right">
                               <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
                                   disabled={Boolean(reprintCooldownMap[tx.id])}
                                   onClick={() => void handleReprintTicket(tx)}
-                                  title="Cetak Ulang Karcis"
+                                  title="Cetak Ulang Karcis (Duplikat)"
                                   aria-label={`Cetak ulang karcis ${tx.ticket_number}`}
-                                  className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] inline-flex items-center justify-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                  className="min-h-[36px] px-2.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#EFF6FF] hover:border-[#2563EB]/40 text-[#0F172A] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
-                                  <Printer className="w-4 h-4" />
+                                  <Printer className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
+                                  <span>Cetak Ulang</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setCancellingTx(tx)}
                                   aria-label={`Batalkan karcis ${tx.ticket_number}`}
-                                  className="min-h-[36px] px-2.5 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                                  className="min-h-[36px] px-2.5 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                                 >
-                                  <XCircle className="w-3.5 h-3.5" />
+                                  <XCircle className="w-3.5 h-3.5 shrink-0" />
                                   <span>Batalkan</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleSelectExitVehicle(tx)}
-                                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                                  className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                                     isPicked
                                       ? 'bg-[#2563EB] text-white'
                                       : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A]'
