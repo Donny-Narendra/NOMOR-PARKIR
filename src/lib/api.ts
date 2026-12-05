@@ -1,9 +1,14 @@
 import type {
   ApiErrorResponse,
+  CancelParkingPayload,
   CloseShiftPayload,
   CreateUserPayload,
   CreateVehiclePayload,
   DashboardReportResponse,
+  ExceptionActionType,
+  ExceptionAuditListResponse,
+  ExceptionAuditLogItem,
+  ExceptionReviewStatus,
   ExportMonthResponse,
   LoginPayload,
   OpenShiftPayload,
@@ -14,6 +19,7 @@ import type {
   PurgeableMonthItem,
   PurgePayload,
   PurgeResponse,
+  ReviewExceptionPayload,
   RollupPayload,
   RollupResponse,
   ShiftRecord,
@@ -177,6 +183,51 @@ export const api = {
           body: JSON.stringify(payload),
         }
       ),
+    cancel: (
+      payload: CancelParkingPayload
+    ): Promise<{ transaction: ParkingTransaction; audit_log: ExceptionAuditLogItem }> =>
+      requestJson<{ transaction: ParkingTransaction; audit_log: ExceptionAuditLogItem }>(
+        '/api/parking/cancel',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+  },
+  audit: {
+    listExceptions: (params?: {
+      billing_month?: string;
+      action_type?: 'ALL' | ExceptionActionType;
+      review_status?: 'ALL' | ExceptionReviewStatus;
+      shift_id?: number;
+      page?: number;
+      limit?: number;
+    }): Promise<ExceptionAuditListResponse> => {
+      const search = new URLSearchParams();
+      if (params?.billing_month) search.set('billing_month', params.billing_month);
+      if (params?.action_type && params.action_type !== 'ALL') {
+        search.set('action_type', params.action_type);
+      }
+      if (params?.review_status && params.review_status !== 'ALL') {
+        search.set('review_status', params.review_status);
+      }
+      if (params?.shift_id !== undefined) search.set('shift_id', String(params.shift_id));
+      if (params?.page) search.set('page', String(params.page));
+      if (params?.limit) search.set('limit', String(params.limit));
+      const qs = search.toString();
+      return requestJson<ExceptionAuditListResponse>(
+        `/api/audit/exceptions${qs ? `?${qs}` : ''}`,
+        { method: 'GET' }
+      );
+    },
+    reviewException: (
+      id: string,
+      payload: ReviewExceptionPayload
+    ): Promise<{ item: ExceptionAuditLogItem }> =>
+      requestJson<{ item: ExceptionAuditLogItem }>(`/api/audit/exceptions/${id}/review`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   },
   sync: {
     batch: (payload: SyncBatchPayload): Promise<SyncBatchResponse> =>

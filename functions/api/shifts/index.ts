@@ -23,7 +23,17 @@ const BASE_SHIFT_SELECT = `
     s.status,
     s.verified_by,
     v.full_name AS verified_by_name,
-    s.notes
+    s.notes,
+    COALESCE((
+      SELECT SUM(CASE WHEN eal.action_type = 'CANCELLED' THEN 1 ELSE 0 END)
+      FROM exception_audit_logs eal
+      WHERE eal.shift_id = s.id
+    ), 0) AS cancelled_count,
+    COALESCE((
+      SELECT SUM(CASE WHEN eal.review_status = 'PENDING_REVIEW' THEN 1 ELSE 0 END)
+      FROM exception_audit_logs eal
+      WHERE eal.shift_id = s.id
+    ), 0) AS pending_review_count
   FROM shifts s
   INNER JOIN users u ON u.id = s.user_id
   LEFT JOIN users v ON v.id = s.verified_by

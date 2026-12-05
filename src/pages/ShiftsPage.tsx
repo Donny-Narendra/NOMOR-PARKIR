@@ -16,6 +16,7 @@ interface ShiftsPageProps {
   user: UserPublic;
   onActiveShiftChange: (shift: ShiftRecord | null) => void;
   onQueueChanged?: () => Promise<void>;
+  onOpenAuditLog?: (shiftId?: number) => void;
 }
 
 type StatusFilter = 'ALL' | 'CLOSED' | 'VERIFIED';
@@ -54,6 +55,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
   user,
   onActiveShiftChange,
   onQueueChanged,
+  onOpenAuditLog,
 }) => {
   const canVerify = user.role === 'ADMIN' || user.role === 'PENGAWAS';
 
@@ -650,6 +652,34 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
                       </div>
                     </div>
 
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono-tabular font-semibold border ${
+                            (shift.cancelled_count ?? 0) > 0
+                              ? 'bg-[#FEF2F2] text-[#DC2626] border-[#DC2626]/30'
+                              : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                          }`}
+                        >
+                          {shift.cancelled_count ?? 0} Batal
+                        </span>
+                        {(shift.pending_review_count ?? 0) > 0 && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full font-mono-tabular font-semibold bg-[#FFFBEB] text-[#D97706] border border-[#D97706]/30">
+                            {shift.pending_review_count} Perlu Review
+                          </span>
+                        )}
+                      </div>
+                      {canVerify && onOpenAuditLog && typeof shift.id === 'number' && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAuditLog(Number(shift.id))}
+                          className="text-xs font-semibold text-[#2563EB] hover:underline"
+                        >
+                          Buka Log Audit
+                        </button>
+                      )}
+                    </div>
+
                     {canVerify && shift.status === 'CLOSED' && (
                       <button
                         type="button"
@@ -680,6 +710,7 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
                 <th className="py-3.5 px-5">Selisih</th>
                 <th className="py-3.5 px-5">Total QRIS</th>
                 <th className="py-3.5 px-5">Jumlah VIP</th>
+                <th className="py-3.5 px-5">Audit Batal</th>
                 <th className="py-3.5 px-5">Status</th>
                 {canVerify && <th className="py-3.5 px-5 text-right">Aksi</th>}
               </tr>
@@ -687,13 +718,13 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
             <tbody className="divide-y divide-[#E2E8F0] text-sm">
               {isLoading ? (
                 <tr>
-                  <td colSpan={canVerify ? 9 : 8} className="py-8 px-6 text-center text-[#475569]">
+                  <td colSpan={canVerify ? 10 : 9} className="py-8 px-6 text-center text-[#475569]">
                     Memuat riwayat shift...
                   </td>
                 </tr>
               ) : shifts.length === 0 ? (
                 <tr>
-                  <td colSpan={canVerify ? 9 : 8} className="py-8 px-6 text-center text-[#475569]">
+                  <td colSpan={canVerify ? 10 : 9} className="py-8 px-6 text-center text-[#475569]">
                     Belum ada riwayat shift yang sesuai filter.
                   </td>
                 </tr>
@@ -731,6 +762,33 @@ export const ShiftsPage: React.FC<ShiftsPageProps> = ({
                       </td>
                       <td className="py-3.5 px-5 font-mono-tabular text-[#7C3AED] font-semibold">
                         {shift.vip_count}
+                      </td>
+                      <td className="py-3.5 px-5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-mono-tabular font-semibold border ${
+                              (shift.cancelled_count ?? 0) > 0
+                                ? 'bg-[#FEF2F2] text-[#DC2626] border-[#DC2626]/30'
+                                : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                            }`}
+                          >
+                            {shift.cancelled_count ?? 0} Batal
+                          </span>
+                          {(shift.pending_review_count ?? 0) > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-mono-tabular font-semibold bg-[#FFFBEB] text-[#D97706] border border-[#D97706]/30">
+                              {shift.pending_review_count} Review
+                            </span>
+                          )}
+                          {canVerify && onOpenAuditLog && typeof shift.id === 'number' && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenAuditLog(Number(shift.id))}
+                              className="text-xs font-semibold text-[#2563EB] hover:underline ml-1"
+                            >
+                              Audit
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-5">
                         <span

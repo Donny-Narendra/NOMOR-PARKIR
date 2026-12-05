@@ -190,8 +190,9 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       if (typeof rawItem.payload.id === 'string' && UUID_V4_REGEX.test(rawItem.payload.id)) {
         entryTxIdSet.add(rawItem.payload.id);
       }
-    } else if (rawItem.operation === 'PARKING_EXIT') {
+    } else if (rawItem.operation === 'PARKING_EXIT' || rawItem.operation === 'CANCEL') {
       if (
+        rawItem.operation === 'PARKING_EXIT' &&
         typeof rawItem.payload.exit_shift_id === 'number' &&
         Number.isFinite(rawItem.payload.exit_shift_id)
       ) {
@@ -228,7 +229,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
      ORDER BY s.id DESC LIMIT 1`
   ).bind(auth.user.id);
 
-  const vehiclesStmt = context.env.DB.prepare('SELECT id, flat_rate FROM vehicle_types');
+  const vehiclesStmt = context.env.DB.prepare('SELECT id, name, flat_rate FROM vehicle_types');
 
   const shiftIdChunks = chunkArray(Array.from(shiftIdSet), D1_MAX_BIND_PARAMS);
   const shiftCheckStmts = shiftIdChunks.map((chunk) => {
@@ -243,7 +244,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const txCheckStmts = txIdChunks.map((chunk) => {
     const placeholders = chunk.map(() => '?').join(', ');
     return context.env.DB.prepare(
-      `SELECT pt.id, pt.status, vt.flat_rate
+      `SELECT pt.id, pt.status, pt.ticket_number, pt.plate_number, pt.entry_shift_id, pt.billing_month, vt.name AS vehicle_name, vt.flat_rate
        FROM parking_transactions pt
        INNER JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
        WHERE pt.id IN (${placeholders})`
@@ -260,9 +261,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const latestShiftRow =
     openShiftRow ?? ((preloadResults[0]?.results[0] as ShiftRecord | undefined) ?? null);
 
-  const vehicleRateMap = new Map<number, number>();
-  for (const row of (preloadResults[1]?.results ?? []) as Array<{ id: number; flat_rate: number }>) {
-    vehicleRateMap.set(row.id, row.flat_rate);
+  const vehicleInfoMap = new Map<number, { name: string; flat_rate: number }>();
+  for (const row of (preloadResults[1]?.results ?? []) as Array<{
+    id: number;
+    name: string;
+    flat_rate: number;
+  }>) {
+    vehicleInfoMap.set(row.id, { name: row.name, flat_rate: row.flat_rate });
   }
 
   const validShiftIds = new Set<number>();
@@ -274,12 +279,22 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     }
   }
 
-  const existingTxMap = new Map<string, Pick<ParkingTransaction, 'id' | 'status' | 'flat_rate'>>();
+  type PreloadedTx = Pick<
+    ParkingTransaction,
+    | 'id'
+    | 'status'
+    | 'ticket_number'
+    | 'plate_number'
+    | 'entry_shift_id'
+    | 'billing_month'
+    | 'vehicle_name'
+    | 'flat_rate'
+  >;
+
+  const existingTxMap = new Map<string, PreloadedTx>();
   const txOffset = shiftOffset + shiftCheckStmts.length;
   for (let i = 0; i < txCheckStmts.length; i++) {
-    const rows = (preloadResults[txOffset + i]?.results ?? []) as Array<
-      Pick<ParkingTransaction, 'id' | 'status' | 'flat_rate'>
-    >;
+    const rows = (preloadResults[txOffset + i]?.results ?? []) as PreloadedTx[];
     for (const row of rows) {
       existingTxMap.set(row.id, row);
     }
@@ -302,14 +317,25 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   };
 
   type WriteStatementMeta = {
-    operation: 'PARKING_ENTRY' | 'PARKING_EXIT';
+    operation: 'PARKING_ENTRY' | 'PARKING_EXIT' | 'CANCEL' | 'AUDIT_LOG';
     idempotencyKey: string;
     transactionId: string;
   };
 
+  interface PendingEntryMeta {
+    ticket_number: string;
+    plate_number: string;
+    vehicle_name: string;
+    flat_rate: number;
+    billing_month: string;
+    entry_shift_id: number;
+  }
+
   const writeStatements: D1PreparedStatement[] = [];
   const writeStatementMeta: WriteStatementMeta[] = [];
-  const pendingEntryRates = new Map<string, number>();
+  const pendingEntries = new Map<string, PendingEntryMeta>();
+  const isSupervisorOrAdmin =
+    auth.user.role === 'PENGAWAS' || auth.user.role === 'ADMIN';
 
   for (const rawItem of items) {
     if (!rawItem || typeof rawItem.idempotencyKey !== 'string') {
@@ -323,19 +349,20 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      if (existingTxMap.has(payload.id) || pendingEntryRates.has(payload.id)) {
+      if (existingTxMap.has(payload.id) || pendingEntries.has(payload.id)) {
         syncedKeys.push(rawItem.idempotencyKey);
         continue;
       }
 
-      const flatRate = vehicleRateMap.get(payload.vehicle_type_id);
-      if (flatRate === undefined) {
+      const vehicleInfo = vehicleInfoMap.get(payload.vehicle_type_id);
+      if (!vehicleInfo) {
         failed.push({
           idempotencyKey: rawItem.idempotencyKey,
           error: 'Jenis kendaraan tidak ditemukan.',
         });
         continue;
       }
+      const flatRate = vehicleInfo.flat_rate;
 
       const resolvedShiftId = resolveShiftNumericId(payload.entry_shift_id);
       if (resolvedShiftId === undefined) {
@@ -374,7 +401,14 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         transactionId: payload.id,
       });
 
-      pendingEntryRates.set(payload.id, flatRate);
+      pendingEntries.set(payload.id, {
+        ticket_number: payload.ticket_number,
+        plate_number: plate,
+        vehicle_name: vehicleInfo.name,
+        flat_rate: flatRate,
+        billing_month: billingMonth,
+        entry_shift_id: resolvedShiftId,
+      });
       syncedKeys.push(rawItem.idempotencyKey);
       continue;
     }
@@ -398,9 +432,9 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       }
 
       const existingTx = existingTxMap.get(payload.transaction_id);
-      const pendingRate = pendingEntryRates.get(payload.transaction_id);
+      const pendingEntry = pendingEntries.get(payload.transaction_id);
 
-      if (!existingTx && pendingRate === undefined) {
+      if (!existingTx && !pendingEntry) {
         failed.push({
           idempotencyKey: rawItem.idempotencyKey,
           error: 'Transaksi parkir belum ditemukan di server.',
@@ -414,7 +448,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const baseRate = existingTx ? existingTx.flat_rate : (pendingRate ?? 0);
+      const baseRate = existingTx ? existingTx.flat_rate : (pendingEntry?.flat_rate ?? 0);
       const resolvedExitShiftId = resolveShiftNumericId(payload.exit_shift_id) ?? null;
       const isVip = payload.payment_method === 'VIP' ? 1 : 0;
       const amount = payload.payment_method === 'VIP' ? 0 : baseRate;
@@ -445,6 +479,169 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       );
       writeStatementMeta.push({
         operation: 'PARKING_EXIT',
+        idempotencyKey: rawItem.idempotencyKey,
+        transactionId: payload.transaction_id,
+      });
+
+      if (payload.payment_method === 'VIP' && vipReason) {
+        const ticketNumber = existingTx?.ticket_number ?? pendingEntry?.ticket_number ?? '-';
+        const plateNumber = existingTx?.plate_number ?? pendingEntry?.plate_number ?? '-';
+        const vehicleName = existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Kendaraan';
+        const billingMonth =
+          existingTx?.billing_month ?? pendingEntry?.billing_month ?? exitTime.slice(0, 7);
+        const shiftIdForAudit =
+          resolvedExitShiftId ??
+          (typeof existingTx?.entry_shift_id === 'number'
+            ? existingTx.entry_shift_id
+            : pendingEntry?.entry_shift_id ?? null);
+
+        writeStatements.push(
+          context.env.DB.prepare(
+            `INSERT OR IGNORE INTO exception_audit_logs (
+               id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+               normal_rate, action_type, reason_category, reason_notes, shift_id,
+               actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+               reviewed_at, review_notes, billing_month, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+          ).bind(
+            crypto.randomUUID(),
+            payload.transaction_id,
+            ticketNumber,
+            plateNumber,
+            vehicleName,
+            baseRate,
+            vipReason,
+            shiftIdForAudit,
+            auth.user.id,
+            auth.user.full_name,
+            isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW',
+            isSupervisorOrAdmin ? auth.user.id : null,
+            isSupervisorOrAdmin ? auth.user.full_name : null,
+            isSupervisorOrAdmin ? exitTime : null,
+            billingMonth,
+            exitTime
+          )
+        );
+        writeStatementMeta.push({
+          operation: 'AUDIT_LOG',
+          idempotencyKey: rawItem.idempotencyKey,
+          transactionId: payload.transaction_id,
+        });
+      }
+
+      syncedKeys.push(rawItem.idempotencyKey);
+      continue;
+    }
+
+    if (rawItem.operation === 'CANCEL') {
+      const payload = rawItem.payload;
+      const reasonCategory =
+        typeof payload.reason_category === 'string' ? payload.reason_category.trim() : '';
+      const reasonNotes =
+        typeof payload.reason_notes === 'string' ? payload.reason_notes.trim() : '';
+
+      if (!reasonCategory) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Alasan pembatalan wajib diisi.',
+        });
+        continue;
+      }
+      if (reasonCategory === 'Lainnya' && reasonNotes.length < 5) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Catatan alasan "Lainnya" wajib minimal 5 karakter.',
+        });
+        continue;
+      }
+
+      const existingTx = existingTxMap.get(payload.transaction_id);
+      const pendingEntry = pendingEntries.get(payload.transaction_id);
+
+      if (!existingTx && !pendingEntry) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Transaksi parkir belum ditemukan di server.',
+        });
+        continue;
+      }
+
+      if (existingTx?.status === 'CANCELLED') {
+        syncedKeys.push(rawItem.idempotencyKey);
+        continue;
+      }
+
+      if (auth.user.role === 'PETUGAS' && existingTx && existingTx.status !== 'PARKED') {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Petugas hanya dapat membatalkan transaksi berstatus PARKED.',
+        });
+        continue;
+      }
+
+      const cancelledAt = payload.cancelled_at || new Date().toISOString();
+      const formattedReason = reasonNotes
+        ? `${reasonCategory}: ${reasonNotes}`
+        : reasonCategory;
+
+      const ticketNumber = existingTx?.ticket_number ?? pendingEntry?.ticket_number ?? '-';
+      const plateNumber = existingTx?.plate_number ?? pendingEntry?.plate_number ?? '-';
+      const vehicleName = existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Kendaraan';
+      const normalRate = existingTx?.flat_rate ?? pendingEntry?.flat_rate ?? 0;
+      const billingMonth =
+        existingTx?.billing_month ?? pendingEntry?.billing_month ?? cancelledAt.slice(0, 7);
+      const shiftIdForAudit =
+        typeof existingTx?.entry_shift_id === 'number'
+          ? existingTx.entry_shift_id
+          : pendingEntry?.entry_shift_id ?? (openShiftRow && typeof openShiftRow.id === 'number' ? openShiftRow.id : null);
+
+      writeStatements.push(
+        context.env.DB.prepare(
+          `UPDATE parking_transactions
+           SET status = 'CANCELLED',
+               amount = 0,
+               cancel_reason = ?,
+               cancelled_by = ?,
+               cancelled_at = ?
+           WHERE id = ? AND status IN ('PARKED', 'COMPLETED')`
+        ).bind(formattedReason, auth.user.id, cancelledAt, payload.transaction_id)
+      );
+      writeStatementMeta.push({
+        operation: 'CANCEL',
+        idempotencyKey: rawItem.idempotencyKey,
+        transactionId: payload.transaction_id,
+      });
+
+      writeStatements.push(
+        context.env.DB.prepare(
+          `INSERT OR IGNORE INTO exception_audit_logs (
+             id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+             normal_rate, action_type, reason_category, reason_notes, shift_id,
+             actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+             reviewed_at, review_notes, billing_month, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 'CANCELLED', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+        ).bind(
+          crypto.randomUUID(),
+          payload.transaction_id,
+          ticketNumber,
+          plateNumber,
+          vehicleName,
+          normalRate,
+          reasonCategory,
+          reasonNotes || null,
+          shiftIdForAudit,
+          auth.user.id,
+          auth.user.full_name,
+          isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW',
+          isSupervisorOrAdmin ? auth.user.id : null,
+          isSupervisorOrAdmin ? auth.user.full_name : null,
+          isSupervisorOrAdmin ? cancelledAt : null,
+          billingMonth,
+          cancelledAt
+        )
+      );
+      writeStatementMeta.push({
+        operation: 'AUDIT_LOG',
         idempotencyKey: rawItem.idempotencyKey,
         transactionId: payload.transaction_id,
       });

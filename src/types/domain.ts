@@ -69,6 +69,8 @@ export interface ShiftRecord {
   verified_by: number | null;
   verified_by_name: string | null;
   notes: string | null;
+  cancelled_count?: number;
+  pending_review_count?: number;
 }
 
 export interface OpenShiftPayload {
@@ -100,6 +102,9 @@ export interface ParkingTransaction {
   amount: number;
   is_vip: number;
   vip_reason: string | null;
+  cancel_reason?: string | null;
+  cancelled_by?: number | null;
+  cancelled_at?: string | null;
   billing_month: string;
   created_at: string;
 }
@@ -127,7 +132,7 @@ export interface ThermalPrinterConfig {
   footerMessage: string;
 }
 
-export type SyncOperationType = 'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT';
+export type SyncOperationType = 'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT' | 'CANCEL';
 
 export interface ShiftOpenSyncPayload {
   client_shift_id: string;
@@ -153,6 +158,77 @@ export interface ParkingExitSyncPayload {
   vip_reason?: string;
 }
 
+export type ExceptionActionType = 'CANCELLED' | 'VIP';
+export type ExceptionReviewStatus = 'PENDING_REVIEW' | 'APPROVED' | 'FLAGGED';
+export type CancelReasonCategory =
+  | 'Salah Input Plat'
+  | 'Salah Jenis Kendaraan'
+  | 'Kendaraan Batal Masuk'
+  | 'Lainnya';
+
+export const CANCEL_REASON_OPTIONS: readonly CancelReasonCategory[] = [
+  'Salah Input Plat',
+  'Salah Jenis Kendaraan',
+  'Kendaraan Batal Masuk',
+  'Lainnya',
+];
+
+export interface CancelParkingPayload {
+  transaction_id: string;
+  reason_category: CancelReasonCategory;
+  reason_notes?: string;
+}
+
+export interface ParkingCancelSyncPayload {
+  transaction_id: string;
+  reason_category: CancelReasonCategory;
+  reason_notes?: string;
+  cancelled_at: string;
+}
+
+export interface ExceptionAuditLogItem {
+  id: string;
+  transaction_id: string;
+  ticket_number: string;
+  plate_number: string;
+  vehicle_type_name: string;
+  normal_rate: number;
+  action_type: ExceptionActionType;
+  reason_category: string;
+  reason_notes: string | null;
+  shift_id: number | null;
+  actor_user_id: number;
+  actor_name: string;
+  review_status: ExceptionReviewStatus;
+  reviewed_by: number | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  review_notes: string | null;
+  billing_month: string;
+  created_at: string;
+}
+
+export interface ExceptionAuditSummary {
+  cancelled_count: number;
+  cancelled_amount: number;
+  vip_count: number;
+  vip_amount: number;
+  pending_review_count: number;
+}
+
+export interface ExceptionAuditListResponse {
+  items: ExceptionAuditLogItem[];
+  total: number;
+  page: number;
+  limit: number;
+  summary: ExceptionAuditSummary;
+}
+
+export interface ReviewExceptionPayload {
+  review_status: 'APPROVED' | 'FLAGGED';
+  review_notes?: string;
+}
+
 export type SyncQueueItem =
   | {
       localId?: number;
@@ -173,6 +249,13 @@ export type SyncQueueItem =
       idempotencyKey: string;
       operation: 'PARKING_EXIT';
       payload: ParkingExitSyncPayload;
+      createdAt: string;
+    }
+  | {
+      localId?: number;
+      idempotencyKey: string;
+      operation: 'CANCEL';
+      payload: ParkingCancelSyncPayload;
       createdAt: string;
     };
 

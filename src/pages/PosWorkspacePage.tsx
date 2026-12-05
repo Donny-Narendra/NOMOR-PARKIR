@@ -10,7 +10,9 @@ import {
   Search,
   Ticket,
   X,
+  XCircle,
 } from 'lucide-react';
+import { CancelTicketModal } from '../components/CancelTicketModal';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
@@ -23,6 +25,7 @@ import {
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
 import { printViaRawBT } from '../utils/rawbtPrinter';
 import type {
+  CancelReasonCategory,
   ParkingTransaction,
   PaymentMethod,
   ShiftRecord,
@@ -86,6 +89,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
   const [lastCompletedExit, setLastCompletedExit] = useState<EscPosTicketPayload | null>(null);
   const [isPrintingExit, setIsPrintingExit] = useState<boolean>(false);
+  const [cancellingTx, setCancellingTx] = useState<ParkingTransaction | null>(null);
+  const [isSubmittingCancel, setIsSubmittingCancel] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const dispatchTicketPrint = async (
@@ -190,6 +195,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
+      if (cancellingTx !== null) {
+        return;
+      }
       if (e.key === 'F2') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -210,7 +218,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [vehicles]);
+  }, [vehicles, cancellingTx]);
 
   const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -873,13 +881,24 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleSelectExitVehicle(tx)}
-                          className="min-h-[44px] px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shrink-0 transition-colors"
-                        >
-                          Proses Keluar
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setCancellingTx(tx)}
+                            aria-label={`Batalkan karcis ${tx.ticket_number}`}
+                            className="min-h-[44px] px-3 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>Batalkan</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectExitVehicle(tx)}
+                            className="min-h-[44px] px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors"
+                          >
+                            Proses Keluar
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -934,17 +953,28 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                               {formatTimeWib(tx.entry_time)}
                             </td>
                             <td className="py-2.5 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleSelectExitVehicle(tx)}
-                                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-                                  isPicked
-                                    ? 'bg-[#2563EB] text-white'
-                                    : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A]'
-                                }`}
-                              >
-                                {isPicked ? 'Dipilih' : 'Proses Keluar'}
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCancellingTx(tx)}
+                                  aria-label={`Batalkan karcis ${tx.ticket_number}`}
+                                  className="min-h-[36px] px-2.5 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>Batalkan</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectExitVehicle(tx)}
+                                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                                    isPicked
+                                      ? 'bg-[#2563EB] text-white'
+                                      : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#0F172A]'
+                                  }`}
+                                >
+                                  {isPicked ? 'Dipilih' : 'Proses Keluar'}
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -988,6 +1018,85 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             <div className="p-5 space-y-4 bg-[#F8FAFC]">{renderPaymentCardBody()}</div>
           </div>
         </div>
+      )}
+
+      {cancellingTx && (
+        <CancelTicketModal
+          transaction={cancellingTx}
+          isSubmitting={isSubmittingCancel}
+          onClose={() => {
+            if (!isSubmittingCancel) {
+              setCancellingTx(null);
+            }
+          }}
+          onConfirm={async (reasonCategory: CancelReasonCategory, reasonNotes: string) => {
+            const targetTx = cancellingTx;
+            setIsSubmittingCancel(true);
+            setFeedback(null);
+
+            const queueOfflineCancel = async (): Promise<void> => {
+              const nowIso = new Date().toISOString();
+              await offlineDb.sync_queue.add({
+                idempotencyKey: crypto.randomUUID(),
+                operation: 'CANCEL',
+                payload: {
+                  transaction_id: targetTx.id,
+                  reason_category: reasonCategory,
+                  reason_notes: reasonNotes || undefined,
+                  cancelled_at: nowIso,
+                },
+                createdAt: nowIso,
+              });
+              await offlineDb.local_parked.delete(targetTx.id);
+              await onQueueChanged();
+              if (selectedExitTx?.id === targetTx.id) {
+                setSelectedExitTx(null);
+                setIsMobilePaymentOpen(false);
+              }
+              await loadFromOfflineCache();
+              setFeedback({
+                ok: true,
+                text: `Karcis ${targetTx.ticket_number} (${targetTx.plate_number}) dibatalkan secara offline dan masuk antrean sinkronisasi.`,
+              });
+              setCancellingTx(null);
+            };
+
+            try {
+              if (!isOnline) {
+                await queueOfflineCancel();
+                return;
+              }
+              const res = await api.parking.cancel({
+                transaction_id: targetTx.id,
+                reason_category: reasonCategory,
+                reason_notes: reasonNotes || undefined,
+              });
+              await offlineDb.local_parked.delete(targetTx.id);
+              if (selectedExitTx?.id === targetTx.id) {
+                setSelectedExitTx(null);
+                setIsMobilePaymentOpen(false);
+              }
+              await loadFromOfflineCache();
+              const reviewLabel =
+                res.audit_log.review_status === 'PENDING_REVIEW'
+                  ? 'Menunggu persetujuan Pengawas.'
+                  : 'Otomatis disetujui di Log Audit.';
+              setFeedback({
+                ok: true,
+                text: `Karcis ${targetTx.ticket_number} (${targetTx.plate_number}) berhasil dibatalkan. ${reviewLabel}`,
+              });
+              setCancellingTx(null);
+            } catch (err) {
+              if (err instanceof ApiClientError) {
+                setFeedback({ ok: false, text: err.message });
+              } else {
+                await queueOfflineCancel();
+              }
+            } finally {
+              setIsSubmittingCancel(false);
+            }
+          }}
+        />
       )}
     </div>
   );

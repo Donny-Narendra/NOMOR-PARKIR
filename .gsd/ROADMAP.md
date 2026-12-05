@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 9 Verified
+> **Current Phase**: Phase 10 Complete
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -15,6 +15,7 @@
 - [x] Admin UI **Bersihkan Rincian Bulan Lama (Safe D1 Purge)** khusus role `ADMIN` dengan 4 pengaman server-side agar kuota Cloudflare D1 tetap di bawah 500 MB tanpa memengaruhi angka laporan di `monthly_summaries`.
 - [x] Admin UI **Hard Delete Rincian Bulan Lama (Auto-Backup Excel .xlsx) & Kartu Pemantau Storage D1** khusus role `ADMIN` (tanpa soft delete, tanpa `VACUUM`, fail-safe auto-backup `.xlsx` client-side, serta kartu monitoring pemakaian D1 terhadap batas 500 MB).
 - [x] **Multi-Device Safeguards**: Single-Session Login (1-row PK lookup D1 + `SESSION_REPLACED` aman offline tanpa menghapus `sync_queue`), Anti-Double Exit (`409 Conflict` & idempotent `skipped_already_completed`), Anti-Double Open Shift (`409` + data shift aktif), dan Nomor Karcis 6 digit angka murni (`[1-9][1-9]` + `0001`–`9999`).
+- [x] **Log Audit Pembatalan (`CANCELLED`) & Karcis Gratis/VIP**: Pencatatan wajib alasan, petugas pelaksana, nominal tarif yang batal/digratiskan pada tabel permanen `exception_audit_logs` (tahan hard delete), dukungan offline `sync_queue` (`CANCEL`), serta verifikasi/persetujuan `PENGAWAS` & `ADMIN` (`PENDING_REVIEW` -> `APPROVED` / `FLAGGED`).
 
 ## Phases
 
@@ -104,3 +105,13 @@
 - Penanganan `SESSION_REPLACED` di Frontend (`src/lib/api.ts`, `useOfflineSync.ts`, `AuthContext.tsx`, `LoginPage.tsx`, `App.tsx`) yang menghentikan auto-retry tanpa menghapus `sync_queue` di IndexedDB dan menampilkan peringatan jelas di halaman Login
 - Validasi atomik Anti-Double Exit (`POST /api/parking/exit` dengan `WHERE id = ? AND status = 'PARKED'` & `meta.changes` -> `409 Conflict`), sinkronisasi batch idempoten (`POST /api/sync/batch` dengan `skipped_already_completed`), dan Anti-Double Open Shift (`POST /api/shifts/open` -> `409 Conflict` beserta data shift `OPEN`)
 - Helper identitas perangkat `src/utils/devicePrefix.ts` (`11`–`99`, regex `/^[1-9][1-9]$/`, reset harian `0001`–`9999`), generator nomor karcis 6 digit angka murni online & offline (tanpa `PK` dan tanpa `-`), pengaturan prefix di `PrinterConfigTab.tsx`, serta kompatibilitas pencarian Pos Keluar (`F2`) dan cetak thermal (WebUSB, Browser Print, RawBT)
+
+### Phase 10: Log Audit Pembatalan (CANCELLED) & Karcis Gratis/VIP
+**Status**: ✅ Complete
+**Objective**: Menutup celah kebocoran pendapatan di lapangan dengan mewajibkan pencatatan alasan, nama petugas pelaksana, nominal tarif yang batal/digratiskan (`normal_rate`), serta verifikasi/persetujuan `PENGAWAS` atau `ADMIN` pada setiap transaksi `CANCELLED` dan `VIP` di tabel permanen `exception_audit_logs` (tahan *hard delete* bulan lama), lengkap dengan dukungan *offline-first* (`Dexie.js` `sync_queue`) dan pagination hemat kuota D1.
+**Deliverables**:
+- Migrasi Cloudflare D1 `migrations/0005_add_exception_audit_logs.sql` (kolom `cancel_reason`, `cancelled_by`, `cancelled_at` pada `parking_transactions` serta tabel permanen `exception_audit_logs` + index `idx_audit_month_type`, `idx_audit_review_status`, `idx_audit_shift`) diterapkan ke D1 lokal
+- Backend API `/functions/api/parking/cancel.ts`, pembaruan `/api/parking/exit.ts` & `/api/sync/batch.ts` (auto-log `VIP` & dukungan offline `CANCEL` idempoten), `/api/audit/exceptions.ts` (filter & pagination `LIMIT`/`OFFSET`), `/api/audit/exceptions/[id]/review.ts` (khusus `PENGAWAS` & `ADMIN`), serta hitungan `cancelled_count` & `pending_review_count` di `/api/shifts`
+- UI Workspace Pos Parkir (`PosWorkspacePage.tsx` + `CancelTicketModal.tsx`) dengan tombol sekunder "Batalkan" & modal alasan wajib, serta integrasi badge audit di `ShiftsPage.tsx`
+- Halaman/Tab **Log Audit Pembatalan & VIP** khusus `PENGAWAS` & `ADMIN` (3 kartu ringkasan, filter bar responsif, Export Excel `.xlsx`, tabel desktop & card list mobile dengan aksi cepat "Setujui" & "Tandai Mencurigakan", terhubung dari link "Lihat Audit" di Kartu KPI VIP `ReportsPage.tsx`)
+- Verifikasi empiris (`npm run typecheck`, `npm run typecheck:functions`, `npm run build`, uji `curl` D1 lokal, `EXPLAIN QUERY PLAN` menggunakan `idx_audit_month_type`, dan responsivitas `390px`/`768px`/`1440px`)

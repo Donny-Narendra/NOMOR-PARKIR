@@ -153,16 +153,51 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   }
 
   const updatedShift = await computeLiveShiftTotals(context.env.DB, openShiftRow);
-  await context.env.DB.prepare(
-    'UPDATE shifts SET expected_cash = ?, expected_qris = ?, vip_count = ? WHERE id = ?'
-  )
-    .bind(
+  const batchFollowUps: D1PreparedStatement[] = [
+    context.env.DB.prepare(
+      'UPDATE shifts SET expected_cash = ?, expected_qris = ?, vip_count = ? WHERE id = ?'
+    ).bind(
       updatedShift.expected_cash,
       updatedShift.expected_qris,
       updatedShift.vip_count,
       openShiftRow.id
-    )
-    .run();
+    ),
+  ];
+
+  if (paymentMethod === 'VIP') {
+    const isSupervisorOrAdmin =
+      auth.user.role === 'PENGAWAS' || auth.user.role === 'ADMIN';
+    const reviewStatus = isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW';
+    batchFollowUps.push(
+      context.env.DB.prepare(
+        `INSERT OR IGNORE INTO exception_audit_logs (
+           id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+           normal_rate, action_type, reason_category, reason_notes, shift_id,
+           actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+           reviewed_at, review_notes, billing_month, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).bind(
+        crypto.randomUUID(),
+        existing.id,
+        existing.ticket_number,
+        existing.plate_number,
+        existing.vehicle_name,
+        existing.flat_rate,
+        vipReason,
+        typeof openShiftRow.id === 'number' ? openShiftRow.id : null,
+        auth.user.id,
+        auth.user.full_name,
+        reviewStatus,
+        isSupervisorOrAdmin ? auth.user.id : null,
+        isSupervisorOrAdmin ? auth.user.full_name : null,
+        isSupervisorOrAdmin ? exitTime : null,
+        existing.billing_month,
+        exitTime
+      )
+    );
+  }
+
+  await context.env.DB.batch(batchFollowUps);
 
   const transaction: ParkingTransaction = {
     ...existing,

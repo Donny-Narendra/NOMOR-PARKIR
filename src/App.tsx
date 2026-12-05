@@ -29,6 +29,8 @@ const AuthenticatedWorkspace: React.FC = () => {
   const { user, isLoading, isOfflineSession, needsReauth, reauthenticate, requireReauth, logout } =
     useAuth();
   const [activeNav, setActiveNav] = useState<NavSection>('pos');
+  const [reportsTab, setReportsTab] = useState<'summary' | 'audit'>('summary');
+  const [auditShiftId, setAuditShiftId] = useState<number | null>(null);
   const [activeShift, setActiveShift] = useState<ShiftRecord | null>(null);
   const [reauthPassword, setReauthPassword] = useState<string>('');
   const [reauthError, setReauthError] = useState<string | null>(null);
@@ -219,10 +221,22 @@ const AuthenticatedWorkspace: React.FC = () => {
           user={user}
           onActiveShiftChange={setActiveShift}
           onQueueChanged={offlineSync.refreshQueueCount}
+          onOpenAuditLog={(shiftId) => {
+            setAuditShiftId(shiftId ?? null);
+            setReportsTab('audit');
+            setActiveNav('reports');
+          }}
         />
       )}
       {activeNav === 'settings' && <SettingsPage userRole={user.role} />}
-      {activeNav === 'reports' && <ReportsPage userRole={user.role} />}
+      {activeNav === 'reports' && (
+        <ReportsPage
+          userRole={user.role}
+          initialTab={reportsTab}
+          initialAuditShiftId={auditShiftId}
+          onClearAuditShift={() => setAuditShiftId(null)}
+        />
+      )}
     </AppShell>
   );
 };

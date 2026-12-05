@@ -45,10 +45,11 @@ export interface UseOfflineSyncResult {
   refreshQueueCount: () => Promise<void>;
 }
 
-const OP_PRIORITY: Record<'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT', number> = {
+const OP_PRIORITY: Record<'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT' | 'CANCEL', number> = {
   SHIFT_OPEN: 0,
   PARKING_ENTRY: 1,
   PARKING_EXIT: 2,
+  CANCEL: 3,
 };
 
 export function useOfflineSync({

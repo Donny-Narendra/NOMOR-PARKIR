@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { D1StorageCard } from '../components/D1StorageCard';
 import { PurgeOldDetailsModal } from '../components/PurgeOldDetailsModal';
+import { ExceptionAuditTab } from '../components/audit/ExceptionAuditTab';
 import { api, ApiClientError } from '../lib/api';
 import {
   exportAnnualSummaryToCsv,
@@ -27,6 +28,7 @@ import {
 } from '../lib/exportReport';
 import type {
   DashboardReportResponse,
+  ExceptionActionType,
   PaymentMethod,
   PurgeResponse,
   StorageStatusResponse,
@@ -35,6 +37,9 @@ import type {
 
 interface ReportsPageProps {
   userRole: UserRole;
+  initialTab?: 'summary' | 'audit';
+  initialAuditShiftId?: number | null;
+  onClearAuditShift?: () => void;
 }
 
 const PAGE_SIZE = 20;
@@ -89,8 +94,24 @@ function getPaymentBadge(method: PaymentMethod | null): { label: string; classNa
   }
 }
 
-export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
+export const ReportsPage: React.FC<ReportsPageProps> = ({
+  userRole,
+  initialTab = 'summary',
+  initialAuditShiftId = null,
+  onClearAuditShift,
+}) => {
   const isAdmin = userRole === 'ADMIN';
+  const canViewAudit = userRole === 'ADMIN' || userRole === 'PENGAWAS';
+  const [activeTab, setActiveTab] = useState<'summary' | 'audit'>(
+    canViewAudit ? initialTab : 'summary'
+  );
+  const [auditActionFilter, setAuditActionFilter] = useState<'ALL' | ExceptionActionType>('ALL');
+
+  useEffect(() => {
+    if (canViewAudit) {
+      setActiveTab(initialTab);
+    }
+  }, [canViewAudit, initialTab]);
   const tableSectionRef = useRef<HTMLElement | null>(null);
 
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
@@ -181,6 +202,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
   }, [isAdmin, loadStorageStatus]);
 
   const handleAuditVipClick = (): void => {
+    if (canViewAudit) {
+      setAuditActionFilter('VIP');
+      setActiveTab('audit');
+      return;
+    }
     setMethodFilter('VIP');
     setPage(1);
     tableSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -247,6 +273,44 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
 
   return (
     <div className="max-w-7xl space-y-6">
+      {canViewAudit && (
+        <div className="flex items-center gap-2 border-b border-[#E2E8F0] overflow-x-auto whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => setActiveTab('summary')}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+              activeTab === 'summary'
+                ? 'border-[#2563EB] text-[#2563EB]'
+                : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            Ringkasan &amp; Laporan
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuditActionFilter('ALL');
+              setActiveTab('audit');
+            }}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
+              activeTab === 'audit'
+                ? 'border-[#DC2626] text-[#DC2626]'
+                : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            Log Audit Pembatalan &amp; VIP
+          </button>
+        </div>
+      )}
+
+      {canViewAudit && activeTab === 'audit' ? (
+        <ExceptionAuditTab
+          initialActionFilter={auditActionFilter}
+          initialShiftId={initialAuditShiftId}
+          onClearInitialShift={onClearAuditShift}
+        />
+      ) : (
+        <>
       {/* 1. Header Halaman */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -891,6 +955,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ userRole }) => {
           onClose={() => setIsPurgeModalOpen(false)}
           onPurgeSuccess={handlePurgeSuccess}
         />
+      )}
+        </>
       )}
     </div>
   );
