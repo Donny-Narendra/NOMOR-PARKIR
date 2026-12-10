@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Banknote,
+  Camera,
   CheckCircle2,
   Clock,
   Crown,
@@ -9,20 +10,31 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  ShieldAlert,
   Ticket,
   X,
   XCircle,
 } from 'lucide-react';
 import { CancelTicketModal } from '../components/CancelTicketModal';
+import {
+  LostTicketModal,
+  type LostTicketSubmitPayload,
+} from '../components/LostTicketModal';
+import { QrScannerModal } from '../components/QrScannerModal';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import {
+  formatLocalDateKey,
   getNextDailyTicketNumber,
   getOrCreateDevicePrefix,
   syncLocalDailySequence,
 } from '../utils/devicePrefix';
+import {
+  loadCachedLostTicketFine,
+  saveCachedLostTicketFine,
+} from '../utils/dispenserConfig';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
 import {
   formatEntryDateTimeFull,
@@ -36,10 +48,12 @@ import type {
   ParkingTransaction,
   PaymentMethod,
   ShiftRecord,
+  UserRole,
   VehicleType,
 } from '../types/domain';
 
 interface PosWorkspacePageProps {
+  userRole: UserRole;
   activeShift: ShiftRecord | null;
   isOnline: boolean;
   lastSyncAt: number;
@@ -51,6 +65,7 @@ interface PosWorkspacePageProps {
 }
 
 const VIP_REASONS = ['Staf', 'Warga Lokal', 'Tamu Undangan'] as const;
+const SIX_DIGIT_TICKET_REGEX = /^[1-9][1-9]\d{4}$/;
 
 function formatRupiah(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -79,6 +94,7 @@ function formatReprintTime(date: Date): string {
 }
 
 export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
+  userRole,
   activeShift,
   isOnline,
   lastSyncAt,
@@ -88,8 +104,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   onActiveShiftChange,
   onGoToShifts,
 }) => {
+  void userRole; // Digunakan pada Task 2 untuk filter & aksi pengawas
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const paymentPanelFocusRef = useRef<HTMLDivElement | null>(null);
   const prevLastSyncAtRef = useRef<number>(lastSyncAt);
   const reprintTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -120,6 +138,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [isPrintingExit, setIsPrintingExit] = useState<boolean>(false);
   const [cancellingTx, setCancellingTx] = useState<ParkingTransaction | null>(null);
   const [isSubmittingCancel, setIsSubmittingCancel] = useState<boolean>(false);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState<boolean>(false);
+  const [isLostTicketOpen, setIsLostTicketOpen] = useState<boolean>(false);
+  const [isSubmittingLostTicket, setIsSubmittingLostTicket] = useState<boolean>(false);
+  const [lostTicketFine, setLostTicketFine] = useState<number>(() => loadCachedLostTicketFine());
   const [reprintCooldownMap, setReprintCooldownMap] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -203,6 +225,29 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     void loadInitialData();
   }, [loadInitialData]);
 
+  // Muat tarif denda karcis hilang 1x saat mount (zero API polling)
+  useEffect(() => {
+    let isMounted = true;
+    const loadFineOnce = async (): Promise<void> => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return;
+      }
+      try {
+        const settings = await api.settings.get();
+        saveCachedLostTicketFine(settings.lost_ticket_fine);
+        if (isMounted) {
+          setLostTicketFine(settings.lost_ticket_fine);
+        }
+      } catch {
+        // Pertahankan nilai cache lokal bila gagal memuat pengaturan denda
+      }
+    };
+    void loadFineOnce();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   useEffect(() => {
     const timersMap = reprintTimersRef.current;
     return () => {
@@ -240,6 +285,32 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     return parkedList.filter((tx) => isOvernightParked(tx.entry_time, nowMs)).length;
   }, [parkedList, nowMs]);
 
+  const latestDispenserPrintToday = useMemo(() => {
+    const todayKey = formatLocalDateKey(new Date(nowMs));
+    let latestMs = -1;
+    let latestDate: Date | null = null;
+    for (const tx of parkedList) {
+      if (tx.entry_source !== 'DISPENSER') {
+        continue;
+      }
+      const parsed = new Date(tx.entry_time);
+      const ms = parsed.getTime();
+      if (Number.isNaN(ms) || formatLocalDateKey(parsed) !== todayKey) {
+        continue;
+      }
+      if (ms > latestMs) {
+        latestMs = ms;
+        latestDate = parsed;
+      }
+    }
+    if (!latestDate) {
+      return null;
+    }
+    const hh = String(latestDate.getHours()).padStart(2, '0');
+    const mm = String(latestDate.getMinutes()).padStart(2, '0');
+    return `${hh}.${mm} WIB`;
+  }, [parkedList, nowMs]);
+
   const filteredParkedList = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
     const filtered = parkedList.filter((tx) => {
@@ -269,12 +340,18 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
-      if (cancellingTx !== null) {
+      if (cancellingTx !== null || isQrScannerOpen || isLostTicketOpen) {
         return;
       }
       if (e.key === 'F2') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+          setMobileTab('exit');
+        }
+        window.requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
         return;
       }
 
@@ -292,7 +369,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [vehicles, cancellingTx]);
+  }, [vehicles, cancellingTx, isQrScannerOpen, isLostTicketOpen]);
 
   const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -569,6 +646,160 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const handleSelectExitVehicle = (tx: ParkingTransaction): void => {
     setSelectedExitTx(tx);
     setIsMobilePaymentOpen(true);
+  };
+
+  const selectMatchedTicketFromScanner = (tx: ParkingTransaction): void => {
+    setSelectedExitTx(tx);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setMobileTab('exit');
+      setIsMobilePaymentOpen(true);
+    }
+    searchInputRef.current?.blur();
+    window.requestAnimationFrame(() => {
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        paymentPanelFocusRef.current?.focus();
+      }
+    });
+  };
+
+  const handleSearchInputChange = (nextValue: string): void => {
+    setSearchQuery(nextValue);
+    const trimmed = nextValue.trim().toUpperCase();
+    if (SIX_DIGIT_TICKET_REGEX.test(trimmed)) {
+      const exactMatches = parkedList.filter(
+        (tx) => tx.ticket_number.toUpperCase() === trimmed
+      );
+      if (exactMatches.length === 1 && exactMatches[0]) {
+        selectMatchedTicketFromScanner(exactMatches[0]);
+      }
+    }
+  };
+
+  const handleSearchInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key !== 'Enter') {
+      return;
+    }
+    e.preventDefault();
+    const trimmed = searchQuery.trim().toUpperCase();
+    if (!trimmed) {
+      return;
+    }
+    const exactMatches = parkedList.filter(
+      (tx) => tx.ticket_number.toUpperCase() === trimmed
+    );
+    if (exactMatches.length === 1 && exactMatches[0]) {
+      selectMatchedTicketFromScanner(exactMatches[0]);
+      return;
+    }
+    if (filteredParkedList.length === 1 && filteredParkedList[0]) {
+      selectMatchedTicketFromScanner(filteredParkedList[0]);
+    }
+  };
+
+  const handleQrDetected = (ticketNumber: string): void => {
+    setSearchQuery(ticketNumber);
+    const exactMatches = parkedList.filter(
+      (tx) => tx.ticket_number.toUpperCase() === ticketNumber.toUpperCase()
+    );
+    if (exactMatches.length >= 1 && exactMatches[0]) {
+      selectMatchedTicketFromScanner(exactMatches[0]);
+      setFeedback({
+        ok: true,
+        text: `Karcis ${ticketNumber} ditemukan via Scan QR.`,
+      });
+    } else {
+      setMobileTab('exit');
+      setFeedback({
+        ok: false,
+        text: `Nomor karcis ${ticketNumber} belum ditemukan di daftar SEDANG PARKIR.`,
+      });
+    }
+  };
+
+  const handleLostTicketSubmit = async (payload: LostTicketSubmitPayload): Promise<void> => {
+    if (!activeShift) {
+      setFeedback({
+        ok: false,
+        text: 'Belum ada shift aktif. Buka shift terlebih dahulu sebelum memproses karcis hilang.',
+      });
+      return;
+    }
+
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setFeedback({
+        ok: false,
+        text: 'Proses Karcis Hilang membutuhkan koneksi online agar tarif denda dan Log Audit tercatat di server.',
+      });
+      return;
+    }
+
+    setIsSubmittingLostTicket(true);
+    setFeedback(null);
+    try {
+      const res = await api.parking.lostTicket({
+        id: crypto.randomUUID(),
+        plate_number: payload.plateNumber,
+        owner_note: payload.ownerNote,
+        vehicle_type_id: payload.vehicleTypeId,
+        payment_method: payload.paymentMethod,
+        apply_fine: payload.applyFine,
+        exit_shift_id: activeShift.id,
+        device_prefix: getOrCreateDevicePrefix(),
+      });
+
+      await offlineDb.local_parked.delete(res.transaction.id);
+      const remaining = parkedList.filter((item) => item.id !== res.transaction.id);
+      setParkedList(remaining);
+      setSelectedExitTx((prev) =>
+        prev && prev.id === res.transaction.id ? (remaining[0] ?? null) : prev
+      );
+
+      if (res.activeShift) {
+        onActiveShiftChange(res.activeShift);
+      }
+
+      const exitReceipt: EscPosTicketPayload = {
+        ticketNumber: res.transaction.ticket_number,
+        plateNumber: res.transaction.plate_number ?? payload.plateNumber,
+        vehicleName: res.transaction.vehicle_name ?? 'Kendaraan',
+        entryTimeFormatted: formatTicketDateTimeWib(res.transaction.entry_time),
+        exitTimeFormatted: formatTicketDateTimeWib(
+          res.transaction.exit_time ?? new Date().toISOString()
+        ),
+        amount: res.transaction.amount,
+        lostTicketFine: res.fine_amount > 0 ? res.fine_amount : undefined,
+        entrySource: res.transaction.entry_source,
+        paymentMethod: res.transaction.payment_method ?? payload.paymentMethod,
+        isVip: false,
+        vipReason: null,
+        receiptType: 'EXIT',
+      };
+      setLastCompletedExit(exitReceipt);
+      setIsLostTicketOpen(false);
+
+      let printNotice = '';
+      if (payload.printReceipt) {
+        const printRes = await dispatchTicketPrint(exitReceipt);
+        printNotice = ` ${printRes.message}`;
+      }
+
+      setFeedback({
+        ok: true,
+        text: `Karcis hilang ${res.transaction.plate_number ?? payload.plateNumber} (${res.transaction.ticket_number}) diproses — ${formatRupiah(res.transaction.amount)}${
+          res.matched_dispenser_ticket ? ' (menutup 1 karcis dispenser tertua hari ini)' : ''
+        }.${printNotice}`,
+      });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal memproses karcis hilang.',
+      });
+    } finally {
+      setIsSubmittingLostTicket(false);
+    }
   };
 
   const handlePrintExitReceipt = async (): Promise<void> => {
@@ -947,44 +1178,87 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             mobileTab === 'exit' ? 'flex' : 'hidden'
           } lg:flex lg:col-span-7 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex-col`}
         >
-          <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-headline text-base font-bold text-[#0F172A]">
-              Kendaraan Keluar &amp; Pembayaran (Exit)
-            </h2>
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1E3A8A] font-mono-tabular text-xs font-bold">
-                {parkedList.length} SEDANG PARKIR
-              </span>
-              <button
-                type="button"
-                disabled={isLoadingParked}
-                onClick={() => void loadInitialData()}
-                title="Muat ulang daftar kendaraan parkir"
-                aria-label="Muat ulang daftar kendaraan parkir"
-                className="min-h-[36px] px-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingParked ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">Refresh</span>
-              </button>
+          <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-headline text-base font-bold text-[#0F172A]">
+                Kendaraan Keluar &amp; Pembayaran (Exit)
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1E3A8A] font-mono-tabular text-xs font-bold">
+                  {parkedList.length} SEDANG PARKIR
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsLostTicketOpen(true)}
+                  className="min-h-[36px] px-2.5 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>Karcis Hilang</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoadingParked}
+                  onClick={() => void loadInitialData()}
+                  title="Muat ulang daftar kendaraan parkir"
+                  aria-label="Muat ulang daftar kendaraan parkir"
+                  className="min-h-[36px] px-2.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingParked ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Refresh</span>
+                </button>
+              </div>
             </div>
+
+            {latestDispenserPrintToday && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#334155] text-[11px] font-semibold">
+                  <Clock className="w-3 h-3 text-[#2563EB] shrink-0" />
+                  <span>Dispenser terakhir cetak: {latestDispenserPrintToday}</span>
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="p-4 sm:p-6 space-y-5">
-            {/* Search Bar */}
-            <div className="relative">
-              <Search className="w-5 h-5 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                id="searchExitInput"
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari No. Karcis (110001) atau Plat Nomor..."
-                className="w-full min-h-[48px] pl-11 pr-14 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
-              />
-              <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded border border-[#E2E8F0] bg-[#FFFFFF] font-mono-tabular text-[11px] font-bold text-[#475569] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
-                F2
-              </span>
+            {/* Search Bar + Kamera Scan QR */}
+            <div className="flex items-stretch gap-2 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-5 h-5 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  id="searchExitInput"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => handleSearchInputChange(e.target.value)}
+                  onKeyDown={handleSearchInputKeyDown}
+                  placeholder="Cari No. Karcis (110001) atau Plat Nomor..."
+                  className="w-full min-h-[48px] pl-11 pr-14 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm font-medium text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+                />
+                {searchQuery.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Bersihkan pencarian karcis"
+                    className="w-8 h-8 rounded-md text-[#64748B] hover:bg-[#E2E8F0]/60 inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded border border-[#E2E8F0] bg-[#FFFFFF] font-mono-tabular text-[11px] font-bold text-[#475569] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    F2
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsQrScannerOpen(true)}
+                aria-label="Scan QR Karcis via Kamera"
+                className="min-h-[48px] px-3 sm:px-3.5 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+              >
+                <Camera className="w-4 h-4 shrink-0" />
+                <span>Scan QR</span>
+              </button>
             </div>
 
             {/* Filter Pill Khusus */}
@@ -1251,7 +1525,11 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             </div>
 
             {/* Card Detail Pembayaran inline di Desktop (lg:) */}
-            <div className="hidden lg:block p-5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] space-y-4">
+            <div
+              ref={paymentPanelFocusRef}
+              tabIndex={-1}
+              className="hidden lg:block p-5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] space-y-4 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25"
+            >
               {renderPaymentCardBody()}
             </div>
           </div>
@@ -1361,6 +1639,29 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               setIsSubmittingCancel(false);
             }
           }}
+        />
+      )}
+      {isQrScannerOpen && (
+        <QrScannerModal
+          isOpen={isQrScannerOpen}
+          onClose={() => setIsQrScannerOpen(false)}
+          onDetected={handleQrDetected}
+        />
+      )}
+
+      {isLostTicketOpen && (
+        <LostTicketModal
+          isOpen={isLostTicketOpen}
+          vehicles={vehicles}
+          lostTicketFine={lostTicketFine}
+          activeShift={activeShift}
+          isSubmitting={isSubmittingLostTicket}
+          onClose={() => {
+            if (!isSubmittingLostTicket) {
+              setIsLostTicketOpen(false);
+            }
+          }}
+          onSubmit={handleLostTicketSubmit}
         />
       )}
     </div>

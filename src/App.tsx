@@ -357,6 +357,7 @@ const AuthenticatedWorkspace: React.FC = () => {
 
       {activeNav === 'pos' && (
         <PosWorkspacePage
+          userRole={user.role}
           activeShift={activeShift}
           isOnline={offlineSync.isOnline}
           lastSyncAt={offlineSync.lastSyncAt}
