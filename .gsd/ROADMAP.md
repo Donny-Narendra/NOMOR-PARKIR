@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 14 Planned (Ready to Execute)
+> **Current Phase**: Phase 14 Complete
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -19,7 +19,7 @@
 - [x] **Cetak Ulang Karcis (Reprint) dengan Label DUPLIKAT**: Cetak ulang karcis berstatus `PARKED` langsung dari daftar **SEDANG PARKIR** secara 100% offline dengan label seragam `[CETAK ULANG / DUPLIKAT]` di Browser Print (`@media print`), WebUSB/Web Bluetooth (ESC/POS), dan Bluetooth Android (RawBT), cooldown 2 detik, serta pencatatan audit ringan `reprint_count` non-blocking.
 - [x] **Peringatan Kendaraan Menginap (PARKED > 24 Jam)**: Deteksi durasi parkir lintas hari 100% di sisi browser (zero extra D1 cost, tanpa migrasi SQL, tanpa API polling — UI timer lokal 60 detik), filter pill `Menginap >24 Jam`, badge peringatan Amber di Desktop & Mobile (`390px`), banner info di panel pembayaran keluar, serta indikator ringkas untuk Pengawas/Admin di Manajemen Shift dengan tautan cepat `?filter=overnight`.
 - [x] **Ringkasan Tutup Shift 1-Klik ke WhatsApp**: Tombol **Rekap WA** (`https://wa.me/?text=...`, tanpa API pihak ketiga, zero extra D1 cost, tanpa migrasi SQL) dan **Salin Teks** pada halaman Manajemen Shift khusus `PENGAWAS` & `ADMIN` untuk shift berstatus `VERIFIED` (serta tombol cepat tepat setelah klik **Verifikasi Shift**), lengkap dengan format Rupiah, selisih kas (`COCOK`/`KURANG`/`LEBIH`), total pendapatan (`Tunai Sistem + QRIS`), audit VIP & Pembatalan, dan responsif di Desktop hingga Mobile Android (`390px`).
-- [ ] **Hybrid Entry System (Push Button Dispenser Opsi A & B, QR Code 6 Digit, & Kiosk Safeguards)**: Penggabungan mode **"Karcis dari Petugas"** dan **"Mode Dispenser Mandiri (Push Button)"** dalam satu aplikasi dengan migrasi D1 (`0008_hybrid_dispenser_support.sql`), API masuk & sync hybrid idempoten (`skipped_already_claimed`), pengaturan global denda karcis hilang (`app_settings`), QR Code 6 digit native ESC/POS (`GS ( k`) & offline SVG Browser Print, Tab Pengaturan *"Mode Dispenser & Perangkat"* (`localStorage`, Panel Uji Tombol Keyboard/Gamepad API, Paper Roll Counter), serta layar penuh Kiosk Dispenser (`/dispenser`) dengan Auto-Open Shift `Rp 0`, Release-Required Lock, Cooldown anti-spam, Audio Feedback, Screen Wake Lock, dan 0 API polling.
+- [x] **Hybrid Entry System (Push Button Dispenser Opsi A & B, QR Code 6 Digit, & Kiosk Safeguards)**: Penggabungan mode **"Karcis dari Petugas"** dan **"Mode Dispenser Mandiri (Push Button)"** dalam satu aplikasi dengan migrasi D1 (`0008_hybrid_dispenser_support.sql`), API masuk & sync hybrid idempoten (`skipped_already_claimed`), pengaturan global denda karcis hilang (`app_settings`), QR Code 6 digit native ESC/POS (`GS ( k`) & offline SVG Browser Print, Tab Pengaturan *"Mode Dispenser & Perangkat"* (`localStorage`, Panel Uji Tombol Keyboard/Gamepad API, Paper Roll Counter), serta layar penuh Kiosk Dispenser (`/dispenser`) dengan Auto-Open Shift `Rp 0`, Release-Required Lock, Cooldown anti-spam, Audio Feedback, Screen Wake Lock, dan 0 API polling.
 
 ## Phases
 
@@ -146,7 +146,7 @@
 - Integrasi UI di `src/pages/ShiftsPage.tsx` khusus `PENGAWAS` & `ADMIN`: tombol hijau **Rekap WA** + tombol ikon **Salin Teks** (dengan toast *"Rekap shift berhasil disalin ke clipboard"*) pada Tabel Desktop & Card List Mobile (`390px`, tanpa horizontal overflow) untuk shift `VERIFIED`, serta tombol cepat **"Bagikan Rekap ke WhatsApp"** & **"Salin Teks"** tepat setelah sukses `POST /api/shifts/:id/verify`.
 
 ### Phase 14: Hybrid Entry System: Mode Push Button Dispenser (Opsi A & B), QR Code 6 Digit, & Kiosk Safeguards
-**Status**: ⬜ Planned (5 plans across 4 waves: `14-1-PLAN.md` – `14-5-PLAN.md`)
+**Status**: ✅ Verified (5/5 plans executed; 25/25 must-haves verified in `.gsd/phases/14/VERIFICATION.md`)
 **Depends on**: Phase 13
 **Objective**: Menggabungkan model **"Karcis dari Petugas"** (input plat nomor & jenis kendaraan manual) dengan model **"Karcis dari Dispenser"** (mandiri 1 tombol fisik/sentuh untuk Opsi A Umum & Opsi B Jalur Terkunci) dalam satu aplikasi **NOMOR-PARKIR**, dilengkapi QR Code 6 digit pada seluruh output cetak (ESC/POS native, RawBT, & Browser Print offline), Gamepad API untuk tombol arcade USB, Audio Feedback, Screen Wake Lock, Penghitung Sisa Kertas lokal, serta pengaturan global denda karcis hilang di Cloudflare D1 tanpa merusak sistem lama dan tanpa menambah `setInterval` API polling.
 **Deliverables**:
