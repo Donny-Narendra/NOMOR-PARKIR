@@ -5,6 +5,7 @@ import {
   type PrintableTicketData,
 } from './thermalEscPos';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
+import { buildQrCodeSvgString } from '../utils/qrCodeSvg';
 import { printViaRawBT } from '../utils/rawbtPrinter';
 
 const STORAGE_KEY = 'nomor_parkir_printer_config';
@@ -398,11 +399,36 @@ export function buildBrowserPrintReceiptHtml(
   const widthCss = is80mm ? '80mm' : '58mm';
   const ticketFontSize = is80mm ? '36px' : '30px';
   const ticketLetterSpacing = is80mm ? '0.18em' : '0.12em';
+  const qrPixelSize = is80mm ? 124 : 104;
   const venueName = (config.venueName.trim() || 'WISATA ALAM TELAGA BIRU').toUpperCase();
   const subtitle = ticket.receiptType === 'EXIT' ? 'STRUK KELUAR PARKIR' : 'KARCIS PARKIR RESMI';
   const footerMessage = config.footerMessage.trim() || 'Terima kasih atas kunjungan Anda.';
   const isVipTicket = Boolean(ticket.isVip || ticket.paymentMethod === 'VIP');
   const tarifText = isVipTicket ? 'GRATIS / VIP' : formatRupiahPlain(ticket.amount);
+  const normalizedTicketNumber = ticket.ticketNumber.trim().toUpperCase() || '000000';
+  const qrCodeSvg = buildQrCodeSvgString(normalizedTicketNumber, qrPixelSize);
+
+  const safePlateNumber = (ticket.plateNumber ?? '').trim().toUpperCase();
+  const safeVehicleName = (ticket.vehicleName ?? '').trim();
+  const isDispenser = ticket.entrySource === 'DISPENSER';
+  const isGeneralOptionA =
+    isDispenser && (ticket.isGeneralDispenser === true || safeVehicleName.length === 0);
+
+  const detailPrimaryRowsHtml = !isDispenser
+    ? [
+        `<div class="row"><span>Plat Nomor</span><span class="bold uppercase">${escapeHtml(safePlateNumber || '-')}</span></div>`,
+        `<div class="row"><span>Kendaraan</span><span>${escapeHtml(safeVehicleName || '-')}</span></div>`,
+      ].join('\n    ')
+    : [
+        safePlateNumber.length > 0
+          ? `<div class="row"><span>Plat Nomor</span><span class="bold uppercase">${escapeHtml(safePlateNumber)}</span></div>`
+          : '',
+        isGeneralOptionA
+          ? '<div class="row"><span>Jenis</span><span class="bold">Ditentukan di Keluar</span></div>'
+          : `<div class="row"><span>Kendaraan</span><span>${escapeHtml(safeVehicleName)}</span></div>`,
+      ]
+        .filter(Boolean)
+        .join('\n    ');
 
   const exitRowsHtml = [
     ticket.exitTimeFormatted && ticket.exitTimeFormatted.trim().length > 0
@@ -415,6 +441,11 @@ export function buildBrowserPrintReceiptHtml(
     .filter(Boolean)
     .join('\n    ');
 
+  const rateSectionHtml =
+    isGeneralOptionA && !isVipTicket
+      ? '<div class="dispenser-rate-note bold center">Tarif sesuai kendaraan di pintu keluar</div>'
+      : `<div class="row total"><span>TARIF</span><span>${escapeHtml(tarifText)}</span></div>`;
+
   const vipReasonRowHtml =
     isVipTicket && ticket.vipReason && ticket.vipReason.trim().length > 0
       ? `<div class="row vip-reason"><span>Alasan VIP</span><span>${escapeHtml(ticket.vipReason.trim())}</span></div>`
@@ -426,6 +457,17 @@ export function buildBrowserPrintReceiptHtml(
   const reprintTimeHtml =
     isReprintTicket && ticket.reprintTime && ticket.reprintTime.trim().length > 0
       ? `<div class="reprint-time">Dicetak ulang: ${escapeHtml(ticket.reprintTime.trim())}</div>`
+      : '';
+
+  const dispenserWarningHtml = isDispenser
+    ? '<div class="dispenser-warning bold">SIMPAN KARCIS INI • KARCIS HILANG WAJIB TUNJUKKAN STNK</div>'
+    : '';
+  const dispenserFineHtml =
+    isDispenser &&
+    typeof ticket.lostTicketFine === 'number' &&
+    Number.isFinite(ticket.lostTicketFine) &&
+    ticket.lostTicketFine > 0
+      ? `<div class="dispenser-fine bold">Denda karcis hilang: ${escapeHtml(formatRupiahPlain(ticket.lostTicketFine))}</div>`
       : '';
 
   return `<!doctype html>
@@ -480,12 +522,26 @@ export function buildBrowserPrintReceiptHtml(
       white-space: nowrap;
       text-align: center;
     }
+    .ticket-qr {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin-top: 6px;
+    }
+    .ticket-qr svg {
+      display: block;
+      width: ${qrPixelSize}px;
+      height: ${qrPixelSize}px;
+    }
     .details { display: flex; flex-direction: column; gap: 4px; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .total { font-size: 14px; font-weight: 700; }
     .vip-reason { margin-top: 4px; font-size: 10px; }
+    .dispenser-rate-note { font-size: 11px; line-height: 1.35; }
     .footer { text-align: center; font-size: 11px; line-height: 1.35; }
     .reprint-time { font-size: 10px; margin-bottom: 3px; }
+    .dispenser-warning { font-size: 10px; line-height: 1.35; margin-bottom: 3px; }
+    .dispenser-fine { font-size: 11px; line-height: 1.35; margin-bottom: 4px; }
   </style>
 </head>
 <body>
@@ -497,20 +553,20 @@ export function buildBrowserPrintReceiptHtml(
   <div class="divider-double"></div>
   <div class="hero">
     <div class="ticket-label">NO. KARCIS</div>
-    <div class="ticket-number">${escapeHtml(ticket.ticketNumber.toUpperCase())}</div>
+    <div class="ticket-number">${escapeHtml(normalizedTicketNumber)}</div>
+    <div class="ticket-qr">${qrCodeSvg}</div>
   </div>
   <div class="divider-double"></div>
   <div class="details">
-    <div class="row"><span>Plat Nomor</span><span class="bold uppercase">${escapeHtml((ticket.plateNumber ?? '-').toUpperCase())}</span></div>
-    <div class="row"><span>Kendaraan</span><span>${escapeHtml(ticket.vehicleName ?? '-')}</span></div>
+    ${detailPrimaryRowsHtml}
     <div class="row"><span>Jam Masuk</span><span>${escapeHtml(ticket.entryTimeFormatted)}</span></div>
     ${exitRowsHtml}
   </div>
   <div class="divider-dashed"></div>
-  <div class="row total"><span>TARIF</span><span>${escapeHtml(tarifText)}</span></div>
+  ${rateSectionHtml}
   ${vipReasonRowHtml}
   <div class="divider-dashed"></div>
-  <div class="footer">${reprintTimeHtml}${escapeHtml(footerMessage)}</div>
+  <div class="footer">${reprintTimeHtml}${dispenserWarningHtml}${dispenserFineHtml}${escapeHtml(footerMessage)}</div>
 </body>
 </html>`;
 }

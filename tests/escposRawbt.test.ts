@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildEscPosQrCodeBytes,
   buildEscPosTicket,
   ESC_POS_ALIGN_CENTER,
   ESC_POS_ALIGN_LEFT,
@@ -14,6 +15,10 @@ import {
   type EscPosTicketPayload,
 } from '../src/utils/escposBuilder';
 import { buildBrowserPrintReceiptHtml } from '../src/lib/printer';
+import {
+  buildQrCodeSvgString,
+  formatEntryDateTimeWib2DigitYear,
+} from '../src/utils/qrCodeSvg';
 import {
   buildRawBtUri,
   isAndroidDevice,
@@ -338,5 +343,218 @@ test('buildBrowserPrintReceiptHtml renders DUPLIKAT badge and reprintTime only w
     const footerPos = reprintHtml.indexOf('Simpan karcis ini.');
     assert.ok(subtitlePos !== -1 && badgePos > subtitlePos && heroPos > badgePos);
     assert.ok(reprintTimePos > heroPos && footerPos > reprintTimePos);
+  }
+});
+
+function buildExpectedEscPosQrSequence(ticketNumber: string, moduleSize: 5 | 6): number[] {
+  const payload = Array.from(new TextEncoder().encode(ticketNumber));
+  const storeLen = payload.length + 3;
+  return [
+    0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize,
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31,
+    0x1d, 0x28, 0x6b, storeLen & 0xff, (storeLen >> 8) & 0xff, 0x31, 0x50, 0x30,
+    ...payload,
+    0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30,
+  ];
+}
+
+test('escposBuilder embeds native GS ( k QR Code (Model 2, module 5/6, EC M) directly below 6-digit hero block', () => {
+  for (const paperWidth of ['58mm', '80mm'] as const) {
+    const moduleSize: 5 | 6 = paperWidth === '80mm' ? 6 : 5;
+    const directQr = buildEscPosQrCodeBytes('110004', moduleSize);
+    const expectedQrSeq = buildExpectedEscPosQrSequence('110004', moduleSize);
+    assert.deepEqual(Array.from(directQr), expectedQrSeq);
+
+    const bytes = buildEscPosTicket(SAMPLE_ENTRY_TICKET, {
+      paperWidth,
+      venueName: 'Wisata Alam Telaga Biru',
+      footerMessage: 'Simpan karcis ini.',
+    });
+
+    const heroSeq = [
+      ...ESC_POS_ALIGN_CENTER,
+      ...ESC_POS_BOLD_ON,
+      ...ESC_POS_TRIPLE_SIZE_ON,
+      ...Array.from(new TextEncoder().encode('110004\n')),
+      ...ESC_POS_NORMAL_SIZE,
+      ...ESC_POS_BOLD_OFF,
+    ];
+    const heroIndex = findSubsequenceIndex(bytes, heroSeq);
+    const qrIndex = findSubsequenceIndex(bytes, expectedQrSeq);
+    const platIndex = findSubsequenceIndex(bytes, Array.from(new TextEncoder().encode('Plat Nomor')));
+
+    assert.ok(heroIndex !== -1, 'Hero sequence must exist');
+    assert.ok(qrIndex !== -1, `Native ESC/POS QR sequence (moduleSize ${moduleSize}) must exist`);
+    assert.ok(qrIndex > heroIndex, 'QR Code must appear below Hero 6-digit ticket number');
+    assert.ok(platIndex > qrIndex + expectedQrSeq.length - 1, 'QR Code must appear before detail lines');
+  }
+});
+
+test('escposBuilder formats DISPENSER Opsi A (Umum) without plate number and with lost ticket fine', () => {
+  for (const paperWidth of ['58mm', '80mm'] as const) {
+    const moduleSize: 5 | 6 = paperWidth === '80mm' ? 6 : 5;
+    const bytes = buildEscPosTicket(
+      {
+        ticketNumber: '220015',
+        plateNumber: null,
+        vehicleName: null,
+        entryTimeFormatted: '10/12/26 15.30 WIB',
+        amount: 0,
+        entrySource: 'DISPENSER',
+        isGeneralDispenser: true,
+        lostTicketFine: 10000,
+        receiptType: 'ENTRY',
+      },
+      {
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Terima kasih atas kunjungan Anda.',
+      }
+    );
+
+    assert.ok(containsSubsequence(bytes, buildExpectedEscPosQrSequence('220015', moduleSize)));
+
+    const decoded = new TextDecoder().decode(bytes);
+    const normalizedText = decoded.replace(/\s+/g, ' ');
+    assert.ok(!decoded.includes('Plat Nomor'));
+    assert.ok(decoded.includes('220015'));
+    assert.ok(decoded.includes('Jenis'));
+    assert.ok(decoded.includes('Ditentukan di Keluar'));
+    assert.ok(normalizedText.includes('Tarif sesuai kendaraan di pintu keluar'));
+    assert.ok(normalizedText.includes('SIMPAN KARCIS INI'));
+    assert.ok(normalizedText.includes('KARCIS HILANG WAJIB TUNJUKKAN STNK'));
+    assert.ok(normalizedText.includes('DENDA KARCIS HILANG: Rp 10.000'));
+  }
+});
+
+test('escposBuilder formats DISPENSER Opsi B (Jalur Terkunci) with flat rate and without fine when lostTicketFine is 0', () => {
+  for (const paperWidth of ['58mm', '80mm'] as const) {
+    const moduleSize: 5 | 6 = paperWidth === '80mm' ? 6 : 5;
+    const bytes = buildEscPosTicket(
+      {
+        ticketNumber: '330088',
+        plateNumber: null,
+        vehicleName: 'Motor',
+        entryTimeFormatted: '10/12/26 15.30 WIB',
+        amount: 2000,
+        entrySource: 'DISPENSER',
+        isGeneralDispenser: false,
+        lostTicketFine: 0,
+        receiptType: 'ENTRY',
+      },
+      {
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Terima kasih atas kunjungan Anda.',
+      }
+    );
+
+    assert.ok(containsSubsequence(bytes, buildExpectedEscPosQrSequence('330088', moduleSize)));
+
+    const decoded = new TextDecoder().decode(bytes);
+    const normalizedText = decoded.replace(/\s+/g, ' ');
+    assert.ok(!decoded.includes('Plat Nomor'));
+    assert.ok(!decoded.includes('Ditentukan di Keluar'));
+    assert.ok(decoded.includes('Kendaraan'));
+    assert.ok(decoded.includes('Motor'));
+    assert.ok(decoded.includes('TARIF'));
+    assert.ok(decoded.includes('Rp 2.000'));
+    assert.ok(normalizedText.includes('SIMPAN KARCIS INI'));
+    assert.ok(normalizedText.includes('KARCIS HILANG WAJIB TUNJUKKAN STNK'));
+    assert.ok(!normalizedText.includes('DENDA KARCIS HILANG'));
+  }
+});
+
+test('buildQrCodeSvgString and formatEntryDateTimeWib2DigitYear work 100% offline and synchronously', () => {
+  const svg = buildQrCodeSvgString('120045', 112);
+  assert.ok(svg.startsWith('<svg '));
+  assert.ok(svg.includes('width="112" height="112"'));
+  assert.ok(svg.includes('shape-rendering="crispEdges"'));
+  assert.ok(svg.includes('aria-label="QR Karcis 120045"'));
+  assert.ok(svg.includes('<rect '));
+  assert.ok(svg.includes('<path fill="#000000" d="M'));
+  assert.ok(!svg.includes('https://'));
+
+  const fallbackSvg = buildQrCodeSvgString('   ', 104);
+  assert.ok(fallbackSvg.includes('aria-label="QR Karcis 000000"'));
+  assert.ok(fallbackSvg.includes('width="104" height="104"'));
+
+  assert.equal(formatEntryDateTimeWib2DigitYear('2026-12-10T08:30:00.000Z'), '10/12/26 15.30 WIB');
+});
+
+test('buildBrowserPrintReceiptHtml renders offline SVG QR Code and hybrid STAFF/DISPENSER Opsi A/B layouts', () => {
+  for (const paperWidth of ['58mm', '80mm'] as const) {
+    const expectedQrSize = paperWidth === '80mm' ? '124' : '104';
+
+    const staffHtml = buildBrowserPrintReceiptHtml(SAMPLE_ENTRY_TICKET, {
+      mode: 'browser_kiosk',
+      paperWidth,
+      venueName: 'Wisata Alam Telaga Biru',
+      footerMessage: 'Terima kasih.',
+    });
+    assert.ok(staffHtml.includes('<svg '));
+    assert.ok(staffHtml.includes(`width="${expectedQrSize}" height="${expectedQrSize}"`));
+    assert.ok(staffHtml.includes('aria-label="QR Karcis 110004"'));
+    assert.ok(!staffHtml.includes('https://'));
+    assert.ok(!staffHtml.replace('http://www.w3.org/2000/svg', '').includes('http://'));
+    assert.ok(!/<img\b/i.test(staffHtml));
+    assert.ok(staffHtml.indexOf('<svg ') > staffHtml.indexOf('>110004<'));
+    assert.ok(staffHtml.includes('Plat Nomor'));
+
+    const optionAHtml = buildBrowserPrintReceiptHtml(
+      {
+        ticketNumber: '220015',
+        plateNumber: null,
+        vehicleName: null,
+        entryTimeFormatted: '10/12/26 15.30 WIB',
+        amount: 0,
+        entrySource: 'DISPENSER',
+        isGeneralDispenser: true,
+        lostTicketFine: 10000,
+      },
+      {
+        mode: 'browser_kiosk',
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Terima kasih.',
+      }
+    );
+    assert.ok(optionAHtml.includes('<svg '));
+    assert.ok(optionAHtml.includes('aria-label="QR Karcis 220015"'));
+    assert.ok(!optionAHtml.includes('https://'));
+    assert.ok(!optionAHtml.replace('http://www.w3.org/2000/svg', '').includes('http://'));
+    assert.ok(!optionAHtml.includes('Plat Nomor'));
+    assert.ok(optionAHtml.includes('Ditentukan di Keluar'));
+    assert.ok(optionAHtml.includes('Tarif sesuai kendaraan di pintu keluar'));
+    assert.ok(optionAHtml.includes('SIMPAN KARCIS INI • KARCIS HILANG WAJIB TUNJUKKAN STNK'));
+    assert.ok(optionAHtml.includes('Denda karcis hilang: Rp 10.000'));
+
+    const optionBHtml = buildBrowserPrintReceiptHtml(
+      {
+        ticketNumber: '330088',
+        plateNumber: null,
+        vehicleName: 'Motor',
+        entryTimeFormatted: '10/12/26 15.30 WIB',
+        amount: 2000,
+        entrySource: 'DISPENSER',
+        isGeneralDispenser: false,
+        lostTicketFine: 0,
+      },
+      {
+        mode: 'browser_kiosk',
+        paperWidth,
+        venueName: 'Wisata Alam Telaga Biru',
+        footerMessage: 'Terima kasih.',
+      }
+    );
+    assert.ok(optionBHtml.includes('<svg '));
+    assert.ok(optionBHtml.includes('aria-label="QR Karcis 330088"'));
+    assert.ok(!optionBHtml.includes('Plat Nomor'));
+    assert.ok(!optionBHtml.includes('Ditentukan di Keluar'));
+    assert.ok(optionBHtml.includes('Motor'));
+    assert.ok(optionBHtml.includes('Rp 2.000'));
+    assert.ok(optionBHtml.includes('SIMPAN KARCIS INI • KARCIS HILANG WAJIB TUNJUKKAN STNK'));
+    assert.ok(!optionBHtml.includes('Denda karcis hilang:'));
   }
 });
