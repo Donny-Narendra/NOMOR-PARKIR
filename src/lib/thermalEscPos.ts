@@ -1,12 +1,16 @@
 import type { ThermalPrinterConfig } from '../types/domain';
 import {
+  buildEscPosQrCodeBytes,
   buildEscPosTicket,
   formatRupiahPlain,
+  type EscPosBuilderOptions,
   type EscPosTicketPayload,
+  type ReceiptType,
 } from '../utils/escposBuilder';
 
 export type PrintableTicketData = EscPosTicketPayload;
-export { formatRupiahPlain };
+export type { EscPosBuilderOptions, EscPosTicketPayload, ReceiptType };
+export { buildEscPosQrCodeBytes, formatRupiahPlain };
 
 export function buildEscPosTicketBytes(
   ticket: PrintableTicketData,

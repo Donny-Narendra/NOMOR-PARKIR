@@ -1,13 +1,16 @@
-import type { PaymentMethod, PrinterPaperWidth } from '../types/domain';
+import type { EntrySource, PaymentMethod, PrinterPaperWidth } from '../types/domain';
 
 export type ReceiptType = 'ENTRY' | 'EXIT';
 
 export interface EscPosTicketPayload {
   ticketNumber: string;
-  plateNumber: string;
-  vehicleName: string;
+  plateNumber?: string | null;
+  vehicleName?: string | null;
   entryTimeFormatted: string;
   amount: number;
+  entrySource?: EntrySource;
+  isGeneralDispenser?: boolean;
+  lostTicketFine?: number;
   exitTimeFormatted?: string | null;
   paymentMethod?: PaymentMethod | null;
   isVip?: boolean;
@@ -33,6 +36,55 @@ export const ESC_POS_TRIPLE_SIZE_ON = [0x1d, 0x21, 0x22] as const;
 export const ESC_POS_NORMAL_SIZE = [0x1d, 0x21, 0x00] as const;
 export const ESC_POS_FEED_LINES = [0x1b, 0x64, 0x04] as const;
 export const ESC_POS_PARTIAL_CUT = [0x1d, 0x56, 0x41, 0x03] as const;
+export const ESC_POS_QR_MODEL_2 = [
+  0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
+] as const;
+export const ESC_POS_QR_EC_MEDIUM = [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31] as const;
+export const ESC_POS_QR_PRINT = [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30] as const;
+
+/**
+ * Builds native ESC/POS GS ( k QR Code command bytes (Model 2, moduleSize 5 for 58mm or 6 for 80mm, EC Level M).
+ */
+export function buildEscPosQrCodeBytes(data: string, moduleSize: 5 | 6): Uint8Array {
+  const normalizedData = sanitizeAscii(data) || '000000';
+  const payloadBytes = new TextEncoder().encode(normalizedData);
+  const storeLength = payloadBytes.length + 3;
+  const pL = storeLength & 0xff;
+  const pH = (storeLength >> 8) & 0xff;
+
+  const setModuleSize = [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, moduleSize] as const;
+  const storeHeader = [0x1d, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30] as const;
+
+  const totalLength =
+    ESC_POS_QR_MODEL_2.length +
+    setModuleSize.length +
+    ESC_POS_QR_EC_MEDIUM.length +
+    storeHeader.length +
+    payloadBytes.length +
+    ESC_POS_QR_PRINT.length;
+
+  const result = new Uint8Array(totalLength);
+  let offset = 0;
+
+  result.set(ESC_POS_QR_MODEL_2, offset);
+  offset += ESC_POS_QR_MODEL_2.length;
+
+  result.set(setModuleSize, offset);
+  offset += setModuleSize.length;
+
+  result.set(ESC_POS_QR_EC_MEDIUM, offset);
+  offset += ESC_POS_QR_EC_MEDIUM.length;
+
+  result.set(storeHeader, offset);
+  offset += storeHeader.length;
+
+  result.set(payloadBytes, offset);
+  offset += payloadBytes.length;
+
+  result.set(ESC_POS_QR_PRINT, offset);
+
+  return result;
+}
 
 export function getPaperCharWidth(paperWidth: PrinterPaperWidth): 32 | 48 {
   return paperWidth === '80mm' ? 48 : 32;
@@ -136,6 +188,13 @@ export function buildEscPosTicket(
   const subtitle = ticket.receiptType === 'EXIT' ? 'STRUK KELUAR PARKIR' : 'KARCIS PARKIR RESMI';
   const footerText = options.footerMessage.trim() || 'Terima kasih atas kunjungan Anda.';
   const isVipTicket = Boolean(ticket.isVip || ticket.paymentMethod === 'VIP');
+  const sanitizedTicketNumber = sanitizeAscii(ticket.ticketNumber).toUpperCase() || '000000';
+  const qrModuleSize: 5 | 6 = options.paperWidth === '80mm' ? 6 : 5;
+  const safePlateNumber = sanitizeAscii(ticket.plateNumber ?? '').toUpperCase();
+  const safeVehicleName = sanitizeAscii(ticket.vehicleName ?? '');
+  const isDispenser = ticket.entrySource === 'DISPENSER';
+  const isGeneralOptionA =
+    isDispenser && (ticket.isGeneralDispenser === true || safeVehicleName.length === 0);
 
   // 1. Init printer
   pushBytes(ESC_POS_INIT);
@@ -158,23 +217,39 @@ export function buildEscPosTicket(
   }
   pushLine(doubleDivider);
 
-  // 3. Hero Block: Nomor Karcis (Center, Bold, 3x Width & 3x Height)
+  // 3. Hero Block: Nomor Karcis (Center, Bold, 3x Width & 3x Height) + Native QR Code
   pushBytes(ESC_POS_ALIGN_CENTER);
   pushLine('NO. KARCIS');
   pushBytes(ESC_POS_ALIGN_CENTER);
   pushBytes(ESC_POS_BOLD_ON);
   pushBytes(ESC_POS_TRIPLE_SIZE_ON);
-  pushLine(sanitizeAscii(ticket.ticketNumber).toUpperCase());
+  pushLine(sanitizedTicketNumber);
   pushBytes(ESC_POS_NORMAL_SIZE);
   pushBytes(ESC_POS_BOLD_OFF);
+  pushBytes(ESC_POS_ALIGN_CENTER);
+  chunks.push(buildEscPosQrCodeBytes(sanitizedTicketNumber, qrModuleSize));
+  pushLine('');
   pushLine(doubleDivider);
 
-  // 4. Left align details (2-column: Plat Nomor, Kendaraan, Jam Masuk, optional Exit/Payment)
+  // 4. Left align details (STAFF vs DISPENSER Opsi A / Opsi B)
   pushBytes(ESC_POS_ALIGN_LEFT);
-  pushBytes(ESC_POS_BOLD_ON);
-  pushLine(formatKeyValueLine('Plat Nomor', ticket.plateNumber.toUpperCase(), width));
-  pushBytes(ESC_POS_BOLD_OFF);
-  pushLine(formatKeyValueLine('Kendaraan', ticket.vehicleName, width));
+  if (!isDispenser) {
+    pushBytes(ESC_POS_BOLD_ON);
+    pushLine(formatKeyValueLine('Plat Nomor', safePlateNumber || '-', width));
+    pushBytes(ESC_POS_BOLD_OFF);
+    pushLine(formatKeyValueLine('Kendaraan', safeVehicleName || '-', width));
+  } else {
+    if (safePlateNumber.length > 0) {
+      pushBytes(ESC_POS_BOLD_ON);
+      pushLine(formatKeyValueLine('Plat Nomor', safePlateNumber, width));
+      pushBytes(ESC_POS_BOLD_OFF);
+    }
+    if (isGeneralOptionA) {
+      pushLine(formatKeyValueLine('Jenis', 'Ditentukan di Keluar', width));
+    } else {
+      pushLine(formatKeyValueLine('Kendaraan', safeVehicleName, width));
+    }
+  }
   pushLine(formatKeyValueLine('Jam Masuk', ticket.entryTimeFormatted, width));
 
   if (ticket.exitTimeFormatted && ticket.exitTimeFormatted.trim().length > 0) {
@@ -187,11 +262,21 @@ export function buildEscPosTicket(
 
   pushLine(dashedDivider);
 
-  // 5. Blok Tarif (2-column, Bold)
-  const tarifDisplay = isVipTicket ? 'GRATIS / VIP' : formatRupiahPlain(ticket.amount);
-  pushBytes(ESC_POS_BOLD_ON);
-  pushLine(formatKeyValueLine('TARIF', tarifDisplay, width));
-  pushBytes(ESC_POS_BOLD_OFF);
+  // 5. Blok Tarif (2-column Bold, atau catatan tarif pintu keluar untuk Dispenser Opsi A)
+  if (isGeneralOptionA && !isVipTicket) {
+    pushBytes(ESC_POS_ALIGN_CENTER);
+    pushBytes(ESC_POS_BOLD_ON);
+    for (const line of wrapTextLines('Tarif sesuai kendaraan di pintu keluar', width)) {
+      pushLine(line);
+    }
+    pushBytes(ESC_POS_BOLD_OFF);
+    pushBytes(ESC_POS_ALIGN_LEFT);
+  } else {
+    const tarifDisplay = isVipTicket ? 'GRATIS / VIP' : formatRupiahPlain(ticket.amount);
+    pushBytes(ESC_POS_BOLD_ON);
+    pushLine(formatKeyValueLine('TARIF', tarifDisplay, width));
+    pushBytes(ESC_POS_BOLD_OFF);
+  }
   if (isVipTicket && ticket.vipReason && ticket.vipReason.trim().length > 0) {
     pushLine(formatKeyValueLine('Alasan VIP', ticket.vipReason.trim(), width));
   }
@@ -204,6 +289,28 @@ export function buildEscPosTicket(
     for (const line of wrapTextLines(`Dicetak ulang: ${ticket.reprintTime.trim()}`, width)) {
       pushLine(line);
     }
+  }
+  if (isDispenser) {
+    pushBytes(ESC_POS_BOLD_ON);
+    for (const line of wrapTextLines(
+      'SIMPAN KARCIS INI * KARCIS HILANG WAJIB TUNJUKKAN STNK',
+      width
+    )) {
+      pushLine(line);
+    }
+    if (
+      typeof ticket.lostTicketFine === 'number' &&
+      Number.isFinite(ticket.lostTicketFine) &&
+      ticket.lostTicketFine > 0
+    ) {
+      for (const line of wrapTextLines(
+        `DENDA KARCIS HILANG: ${formatRupiahPlain(ticket.lostTicketFine)}`,
+        width
+      )) {
+        pushLine(line);
+      }
+    }
+    pushBytes(ESC_POS_BOLD_OFF);
   }
   for (const line of wrapTextLines(footerText, width)) {
     pushLine(line);

@@ -501,8 +501,8 @@ export function buildBrowserPrintReceiptHtml(
   </div>
   <div class="divider-double"></div>
   <div class="details">
-    <div class="row"><span>Plat Nomor</span><span class="bold uppercase">${escapeHtml(ticket.plateNumber.toUpperCase())}</span></div>
-    <div class="row"><span>Kendaraan</span><span>${escapeHtml(ticket.vehicleName)}</span></div>
+    <div class="row"><span>Plat Nomor</span><span class="bold uppercase">${escapeHtml((ticket.plateNumber ?? '-').toUpperCase())}</span></div>
+    <div class="row"><span>Kendaraan</span><span>${escapeHtml(ticket.vehicleName ?? '-')}</span></div>
     <div class="row"><span>Jam Masuk</span><span>${escapeHtml(ticket.entryTimeFormatted)}</span></div>
     ${exitRowsHtml}
   </div>
