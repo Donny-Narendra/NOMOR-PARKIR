@@ -1,9 +1,11 @@
 import type {
+  EntrySource,
   ParkingTransaction,
   PaymentMethod,
   ShiftRecord,
   SyncBatchFailedItem,
   SyncBatchPayload,
+  SyncBatchResponse,
   SyncQueueItem,
 } from '../../../src/types/domain';
 import { requireRoles } from '../_lib/auth-middleware';
@@ -46,8 +48,14 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   }
 
   if (body.items.length === 0) {
-    return jsonResponse(
-      { syncedKeys: [], skipped_already_completed: [], failed: [], activeShift: null },
+    return jsonResponse<SyncBatchResponse>(
+      {
+        syncedKeys: [],
+        skipped_already_completed: [],
+        skipped_already_claimed: [],
+        failed: [],
+        activeShift: null,
+      },
       200
     );
   }
@@ -55,6 +63,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const items = body.items as SyncQueueItem[];
   const syncedKeys: string[] = [];
   const skippedAlreadyCompleted: string[] = [];
+  const skippedAlreadyClaimed: string[] = [];
   const failed: SyncBatchFailedItem[] = [];
 
   // 1. Load user's current OPEN shift and process SHIFT_OPEN items first
@@ -171,10 +180,14 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     syncedKeys.push(rawItem.idempotencyKey);
   }
 
-  // 2. Collect unique numeric shift IDs and transaction IDs for preloading in a single D1 batch
+  // 2. Collect unique numeric shift IDs, transaction IDs, and dispenser tickets for preloading in a single D1 batch
   const shiftIdSet = new Set<number>();
   const exitTxIdSet = new Set<string>();
   const entryTxIdSet = new Set<string>();
+  const dispenserTicketSet = new Set<string>();
+  let minDispenserDate: string | null = null;
+  let maxDispenserDate: string | null = null;
+  let hasInvalidDispenserDate = false;
 
   for (const rawItem of items) {
     if (!rawItem || typeof rawItem.idempotencyKey !== 'string' || !rawItem.payload) {
@@ -189,6 +202,29 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       }
       if (typeof rawItem.payload.id === 'string' && UUID_V4_REGEX.test(rawItem.payload.id)) {
         entryTxIdSet.add(rawItem.payload.id);
+      }
+      if (rawItem.payload.entry_source === 'DISPENSER') {
+        const ticket =
+          typeof rawItem.payload.ticket_number === 'string'
+            ? rawItem.payload.ticket_number.trim()
+            : '';
+        if (ticket.length > 0) {
+          dispenserTicketSet.add(ticket);
+        }
+        const rawEntryTime =
+          typeof rawItem.payload.entry_time === 'string' && rawItem.payload.entry_time.length >= 10
+            ? rawItem.payload.entry_time.slice(0, 10)
+            : new Date().toISOString().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawEntryTime)) {
+          if (minDispenserDate === null || rawEntryTime < minDispenserDate) {
+            minDispenserDate = rawEntryTime;
+          }
+          if (maxDispenserDate === null || rawEntryTime > maxDispenserDate) {
+            maxDispenserDate = rawEntryTime;
+          }
+        } else {
+          hasInvalidDispenserDate = true;
+        }
       }
     } else if (rawItem.operation === 'PARKING_EXIT' || rawItem.operation === 'CANCEL') {
       if (
@@ -244,10 +280,34 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const txCheckStmts = txIdChunks.map((chunk) => {
     const placeholders = chunk.map(() => '?').join(', ');
     return context.env.DB.prepare(
-      `SELECT pt.id, pt.status, pt.ticket_number, pt.plate_number, pt.entry_shift_id, pt.billing_month, vt.name AS vehicle_name, vt.flat_rate
+      `SELECT pt.id, pt.status, pt.ticket_number, pt.plate_number, pt.entry_shift_id, pt.billing_month, pt.entry_source, vt.name AS vehicle_name, COALESCE(vt.flat_rate, 0) AS flat_rate
        FROM parking_transactions pt
-       INNER JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
+       LEFT JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
        WHERE pt.id IN (${placeholders})`
+    ).bind(...chunk);
+  });
+
+  const useDateBounds =
+    !hasInvalidDispenserDate && minDispenserDate !== null && maxDispenserDate !== null;
+  const dispenserTicketChunks = chunkArray(
+    Array.from(dispenserTicketSet),
+    useDateBounds ? D1_MAX_BIND_PARAMS - 2 : D1_MAX_BIND_PARAMS
+  );
+  const dispenserCheckStmts = dispenserTicketChunks.map((chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    if (useDateBounds && minDispenserDate !== null && maxDispenserDate !== null) {
+      return context.env.DB.prepare(
+        `SELECT ticket_number, substr(entry_time, 1, 10) AS entry_date
+         FROM parking_transactions
+         WHERE status = 'COMPLETED'
+           AND entry_time >= ? AND entry_time < ?
+           AND ticket_number IN (${placeholders})`
+      ).bind(minDispenserDate, `${maxDispenserDate}\uffff`, ...chunk);
+    }
+    return context.env.DB.prepare(
+      `SELECT ticket_number, substr(entry_time, 1, 10) AS entry_date
+       FROM parking_transactions
+       WHERE status = 'COMPLETED' AND ticket_number IN (${placeholders})`
     ).bind(...chunk);
   });
 
@@ -256,6 +316,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     vehiclesStmt,
     ...shiftCheckStmts,
     ...txCheckStmts,
+    ...dispenserCheckStmts,
   ]);
 
   const latestShiftRow =
@@ -287,6 +348,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     | 'plate_number'
     | 'entry_shift_id'
     | 'billing_month'
+    | 'entry_source'
     | 'vehicle_name'
     | 'flat_rate'
   >;
@@ -297,6 +359,18 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     const rows = (preloadResults[txOffset + i]?.results ?? []) as PreloadedTx[];
     for (const row of rows) {
       existingTxMap.set(row.id, row);
+    }
+  }
+
+  const completedTicketDateSet = new Set<string>();
+  const dispenserOffset = txOffset + txCheckStmts.length;
+  for (let i = 0; i < dispenserCheckStmts.length; i++) {
+    const rows = (preloadResults[dispenserOffset + i]?.results ?? []) as Array<{
+      ticket_number: string;
+      entry_date: string;
+    }>;
+    for (const row of rows) {
+      completedTicketDateSet.add(`${row.ticket_number}|${row.entry_date}`);
     }
   }
 
@@ -324,8 +398,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
 
   interface PendingEntryMeta {
     ticket_number: string;
-    plate_number: string;
-    vehicle_name: string;
+    plate_number: string | null;
+    vehicle_name: string | null;
     flat_rate: number;
     billing_month: string;
     entry_shift_id: number;
@@ -354,16 +428,83 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const vehicleInfo =
-        payload.vehicle_type_id !== null ? vehicleInfoMap.get(payload.vehicle_type_id) : undefined;
-      if (!vehicleInfo) {
-        failed.push({
-          idempotencyKey: rawItem.idempotencyKey,
-          error: 'Jenis kendaraan tidak ditemukan.',
-        });
+      const ticketNumber =
+        typeof payload.ticket_number === 'string' ? payload.ticket_number.trim() : '';
+      if (!ticketNumber) {
+        failed.push({ idempotencyKey: rawItem.idempotencyKey, error: 'Nomor karcis wajib diisi.' });
         continue;
       }
-      const flatRate = vehicleInfo.flat_rate;
+
+      const entryTime = payload.entry_time || new Date().toISOString();
+      const entryDate = entryTime.slice(0, 10);
+      const billingMonth = payload.billing_month || entryTime.slice(0, 7);
+      const entrySource: EntrySource =
+        payload.entry_source === 'DISPENSER' ? 'DISPENSER' : 'STAFF';
+
+      let plate: string | null = null;
+      let vehicleTypeId: number | null = null;
+      let vehicleName: string | null = null;
+      let flatRate = 0;
+
+      if (entrySource === 'DISPENSER') {
+        if (completedTicketDateSet.has(`${ticketNumber}|${entryDate}`)) {
+          skippedAlreadyClaimed.push(rawItem.idempotencyKey);
+          syncedKeys.push(rawItem.idempotencyKey);
+          continue;
+        }
+
+        const rawPlate =
+          typeof payload.plate_number === 'string' ? payload.plate_number.trim().toUpperCase() : '';
+        plate = rawPlate.length > 0 ? rawPlate : null;
+
+        if (payload.vehicle_type_id !== null && payload.vehicle_type_id !== undefined) {
+          const vehicleInfo =
+            typeof payload.vehicle_type_id === 'number'
+              ? vehicleInfoMap.get(payload.vehicle_type_id)
+              : undefined;
+          if (!vehicleInfo) {
+            failed.push({
+              idempotencyKey: rawItem.idempotencyKey,
+              error: 'Jenis kendaraan tidak ditemukan.',
+            });
+            continue;
+          }
+          vehicleTypeId = payload.vehicle_type_id;
+          vehicleName = vehicleInfo.name;
+          flatRate = vehicleInfo.flat_rate;
+        } else {
+          vehicleTypeId = null;
+          vehicleName = null;
+          flatRate = 0;
+        }
+      } else {
+        const vehicleInfo =
+          typeof payload.vehicle_type_id === 'number'
+            ? vehicleInfoMap.get(payload.vehicle_type_id)
+            : undefined;
+        if (!vehicleInfo) {
+          failed.push({
+            idempotencyKey: rawItem.idempotencyKey,
+            error: 'Jenis kendaraan tidak ditemukan.',
+          });
+          continue;
+        }
+
+        const staffPlate =
+          typeof payload.plate_number === 'string' ? payload.plate_number.trim().toUpperCase() : '';
+        if (!staffPlate) {
+          failed.push({
+            idempotencyKey: rawItem.idempotencyKey,
+            error: 'Plat nomor kendaraan wajib diisi.',
+          });
+          continue;
+        }
+
+        plate = staffPlate;
+        vehicleTypeId = payload.vehicle_type_id;
+        vehicleName = vehicleInfo.name;
+        flatRate = vehicleInfo.flat_rate;
+      }
 
       const resolvedShiftId = resolveShiftNumericId(payload.entry_shift_id);
       if (resolvedShiftId === undefined) {
@@ -374,22 +515,18 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const plate =
-        typeof payload.plate_number === 'string' ? payload.plate_number.trim().toUpperCase() : '';
-      const entryTime = payload.entry_time || new Date().toISOString();
-      const billingMonth = payload.billing_month || entryTime.slice(0, 7);
-
       writeStatements.push(
         context.env.DB.prepare(
           `INSERT OR IGNORE INTO parking_transactions (
-             id, ticket_number, plate_number, vehicle_type_id,
+             id, ticket_number, plate_number, vehicle_type_id, entry_source,
              entry_time, entry_shift_id, status, amount, is_vip, billing_month, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
         ).bind(
           payload.id,
-          payload.ticket_number,
+          ticketNumber,
           plate,
-          payload.vehicle_type_id,
+          vehicleTypeId,
+          entrySource,
           entryTime,
           resolvedShiftId,
           flatRate,
@@ -404,9 +541,9 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       });
 
       pendingEntries.set(payload.id, {
-        ticket_number: payload.ticket_number,
+        ticket_number: ticketNumber,
         plate_number: plate,
-        vehicle_name: vehicleInfo.name,
+        vehicle_name: vehicleName,
         flat_rate: flatRate,
         billing_month: billingMonth,
         entry_shift_id: resolvedShiftId,
@@ -488,7 +625,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       if (payload.payment_method === 'VIP' && vipReason) {
         const ticketNumber = existingTx?.ticket_number ?? pendingEntry?.ticket_number ?? '-';
         const plateNumber = existingTx?.plate_number ?? pendingEntry?.plate_number ?? '-';
-        const vehicleName = existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Kendaraan';
+        const vehicleName =
+          existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Ditentukan di Keluar';
         const billingMonth =
           existingTx?.billing_month ?? pendingEntry?.billing_month ?? exitTime.slice(0, 7);
         const shiftIdForAudit =
@@ -588,7 +726,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
 
       const ticketNumber = existingTx?.ticket_number ?? pendingEntry?.ticket_number ?? '-';
       const plateNumber = existingTx?.plate_number ?? pendingEntry?.plate_number ?? '-';
-      const vehicleName = existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Kendaraan';
+      const vehicleName =
+        existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Ditentukan di Keluar';
       const normalRate = existingTx?.flat_rate ?? pendingEntry?.flat_rate ?? 0;
       const billingMonth =
         existingTx?.billing_month ?? pendingEntry?.billing_month ?? cancelledAt.slice(0, 7);
@@ -704,10 +843,11 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     }
   }
 
-  return jsonResponse(
+  return jsonResponse<SyncBatchResponse>(
     {
       syncedKeys,
       skipped_already_completed: skippedAlreadyCompleted,
+      skipped_already_claimed: skippedAlreadyClaimed,
       failed,
       activeShift: updatedActiveShift,
     },
