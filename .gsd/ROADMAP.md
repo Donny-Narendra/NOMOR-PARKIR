@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 15 Complete (Ready for `/verify 15`)
+> **Current Phase**: Phase 15 Verified (20/20 must-haves)
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -169,7 +169,7 @@
 - Uji Kiosk Dispenser di browser: tahan tombol `Enter` 3 detik -> hanya 1 karcis tercetak, cooldown aktif, penghitung kertas berkurang 1, dan 0 request API polling saat layar diam 60 detik
 
 ### Phase 15: Hybrid Exit Workspace: Scan QR, Penentuan Kategori, Klaim Dispenser Offline, Karcis Hilang, & Akselerasi Kasir
-**Status**: ✅ Complete (4/4 plans executed, 12/12 tasks committed — siap `/verify 15`)
+**Status**: ✅ Verified (4/4 plans executed; 20/20 must-haves verified in `.gsd/phases/15/VERIFICATION.md`)
 **Depends on**: Phase 14
 **Objective**: Menyempurnakan **Workspace Pos Parkir (Panel Keluar)** dan **Log Audit** agar petugas dapat memproses **"Karcis dari Petugas"** maupun **"Karcis dari Dispenser"** secara cepat dan aman, lengkap dengan scan QR (USB Scanner & kamera), penentuan kategori Opsi A (`1`–`4`) & anti-downgrade, tombol pecahan uang cepat + kembalian, tampilan QRIS kontras tinggi, klaim darurat dispenser offline, penanganan karcis hilang + denda, pembersihan massal karcis dispenser iseng, serta integrasi pengaturan denda & filter/badge Log Audit — tanpa API polling dan tetap 100% keyboard-first serta responsif (`390px`/`768px`/`1440px`).
 **Deliverables**:
