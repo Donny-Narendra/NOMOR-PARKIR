@@ -107,6 +107,20 @@ export interface UpdateAppSettingsPayload {
   lost_ticket_fine: number;
 }
 
+export interface ResetTransactionsPayload {
+  confirmation_text: string;
+}
+
+export interface ResetTransactionsResponse {
+  success: true;
+  deleted: {
+    parking_transactions: number;
+    exception_audit_logs: number;
+    monthly_summaries: number;
+    shifts: number;
+  };
+}
+
 export interface ParkingTransaction {
   id: string;
   ticket_number: string;

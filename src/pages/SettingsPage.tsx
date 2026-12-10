@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { DispenserDeviceConfig, UserRole } from '../types/domain';
 import { DispenserConfigTab } from '../components/settings/DispenserConfigTab';
 import { PrinterConfigTab } from '../components/settings/PrinterConfigTab';
+import { ResetTransactionsCard } from '../components/settings/ResetTransactionsCard';
 import { UsersTab } from '../components/settings/UsersTab';
 import { VehicleRatesTab } from '../components/settings/VehicleRatesTab';
 
@@ -12,6 +13,7 @@ interface SettingsPageProps {
   initialTab?: SettingsTab;
   onDispenserConfigChanged?: (config: DispenserDeviceConfig) => void;
   onOpenDispenserKiosk?: () => void;
+  onTransactionsReset?: () => void;
 }
 
 const TABS: readonly { id: SettingsTab; label: string }[] = [
@@ -26,6 +28,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   initialTab,
   onDispenserConfigChanged,
   onOpenDispenserKiosk,
+  onTransactionsReset,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'vehicles');
 
@@ -72,6 +75,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           onConfigSaved={onDispenserConfigChanged}
           onOpenDispenserKiosk={onOpenDispenserKiosk}
         />
+      )}
+
+      {userRole === 'ADMIN' && (
+        <ResetTransactionsCard onTransactionsReset={onTransactionsReset} />
       )}
     </div>
   );

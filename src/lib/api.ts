@@ -27,6 +27,8 @@ import type {
   PurgeResponse,
   ReprintParkingPayload,
   ReprintParkingResponse,
+  ResetTransactionsPayload,
+  ResetTransactionsResponse,
   ReviewExceptionPayload,
   RollupPayload,
   RollupResponse,
@@ -135,6 +137,13 @@ export const api = {
     update: (payload: UpdateAppSettingsPayload): Promise<AppSettingsResponse> =>
       requestJson<AppSettingsResponse>('/api/master/settings', {
         method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+    resetTransactions: (
+      payload: ResetTransactionsPayload
+    ): Promise<ResetTransactionsResponse> =>
+      requestJson<ResetTransactionsResponse>('/api/master/reset-transactions', {
+        method: 'POST',
         body: JSON.stringify(payload),
       }),
   },

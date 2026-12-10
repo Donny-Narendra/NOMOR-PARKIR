@@ -390,6 +390,10 @@ const AuthenticatedWorkspace: React.FC = () => {
           initialTab={settingsInitialTab}
           onDispenserConfigChanged={(cfg) => setDispenserConfig(cfg)}
           onOpenDispenserKiosk={handleOpenDispenserKiosk}
+          onTransactionsReset={() => {
+            handleActiveShiftChange(null);
+            void offlineSync.refreshQueueCount();
+          }}
         />
       )}
       {activeNav === 'reports' && (
