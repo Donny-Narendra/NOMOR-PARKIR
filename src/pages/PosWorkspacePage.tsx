@@ -21,6 +21,13 @@ import {
   LostTicketModal,
   type LostTicketSubmitPayload,
 } from '../components/LostTicketModal';
+import {
+  CashTenderCalculator,
+  OfflineClaimModal,
+  QrisContrastCard,
+  VIP_REASONS,
+  type OfflineClaimSubmitPayload,
+} from '../components/OfflineClaimModal';
 import { QrScannerModal } from '../components/QrScannerModal';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
@@ -65,7 +72,6 @@ interface PosWorkspacePageProps {
   onGoToShifts: () => void;
 }
 
-const VIP_REASONS = ['Staf', 'Warga Lokal', 'Tamu Undangan'] as const;
 const SIX_DIGIT_TICKET_REGEX = /^[1-9][1-9]\d{4}$/;
 
 function formatRupiah(amount: number): string {
@@ -108,7 +114,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const canBulkCancelDispenser = userRole === 'PENGAWAS' || userRole === 'ADMIN';
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const entrySectionRef = useRef<HTMLElement | null>(null);
+  const exitSectionRef = useRef<HTMLElement | null>(null);
   const paymentPanelFocusRef = useRef<HTMLDivElement | null>(null);
+  const completePaymentActionRef = useRef<(() => void) | null>(null);
   const prevInitialParkedFilterRef = useRef<'all' | 'overnight'>(initialParkedFilter);
   const prevLastSyncAtRef = useRef<number>(lastSyncAt);
   const reprintTimersRef = useRef<Map<string, number>>(new Map());
@@ -125,6 +134,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
   // Selected vehicle for exit & payment
   const [selectedExitTx, setSelectedExitTx] = useState<ParkingTransaction | null>(null);
+  const [exitVehicleTypeId, setExitVehicleTypeId] = useState<number | null>(null);
+  const [isEditingExitVehicle, setIsEditingExitVehicle] = useState<boolean>(false);
+  const [downgradeReason, setDowngradeReason] = useState<string>('');
+  const [cashReceived, setCashReceived] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [vipReason, setVipReason] = useState<string>('');
   const [isSubmittingExit, setIsSubmittingExit] = useState<boolean>(false);
@@ -150,6 +163,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [isQrScannerOpen, setIsQrScannerOpen] = useState<boolean>(false);
   const [isLostTicketOpen, setIsLostTicketOpen] = useState<boolean>(false);
   const [isSubmittingLostTicket, setIsSubmittingLostTicket] = useState<boolean>(false);
+  const [offlineClaimTicket, setOfflineClaimTicket] = useState<string | null>(null);
+  const [isSubmittingOfflineClaim, setIsSubmittingOfflineClaim] = useState<boolean>(false);
+  const [offlineClaimError, setOfflineClaimError] = useState<string | null>(null);
   const [lostTicketFine, setLostTicketFine] = useState<number>(() => loadCachedLostTicketFine());
   const [reprintCooldownMap, setReprintCooldownMap] = useState<Record<string, boolean>>({});
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -294,6 +310,16 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   }, [lastSyncAt, isOnline, loadInitialData]);
 
+  const selectedExitTxId = selectedExitTx?.id ?? null;
+  const selectedExitTxInitialVehicleTypeId = selectedExitTx?.vehicle_type_id ?? null;
+
+  useEffect(() => {
+    setExitVehicleTypeId(selectedExitTxInitialVehicleTypeId);
+    setIsEditingExitVehicle(false);
+    setDowngradeReason('');
+    setCashReceived('');
+  }, [selectedExitTxId, selectedExitTxInitialVehicleTypeId]);
+
   const overnightCount = useMemo(() => {
     return parkedList.filter((tx) => isOvernightParked(tx.entry_time, nowMs)).length;
   }, [parkedList, nowMs]);
@@ -404,14 +430,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   };
 
-  // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
+  // Global keyboard shortcuts: [1-4] vehicle selection (Entry / Exit Opsi A / Edit), [F2] focus exit search, [Ctrl/Alt+Enter] quick pay
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (
         cancellingTx !== null ||
         isQrScannerOpen ||
         isLostTicketOpen ||
-        isBulkCancelModalOpen
+        isBulkCancelModalOpen ||
+        offlineClaimTicket !== null
       ) {
         return;
       }
@@ -427,21 +454,72 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         return;
       }
 
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') {
+      if ((e.ctrlKey || e.altKey) && e.key === 'Enter') {
+        const activeEl = document.activeElement;
+        const isEntryPlateFocused =
+          activeEl instanceof HTMLElement && activeEl.id === 'entry-plate-input';
+        if (!isEntryPlateFocused && selectedExitTx !== null) {
+          e.preventDefault();
+          completePaymentActionRef.current?.();
+        }
+        return;
+      }
+
+      const activeEl = document.activeElement;
+      const activeTag = activeEl?.tagName;
+      if (
+        activeTag === 'INPUT' ||
+        activeTag === 'SELECT' ||
+        activeTag === 'TEXTAREA' ||
+        (activeEl instanceof HTMLElement && activeEl.isContentEditable)
+      ) {
         return;
       }
 
       const matchedVehicle = vehicles.find((v) => v.shortcut_key === e.key);
-      if (matchedVehicle) {
-        e.preventDefault();
+      if (!matchedVehicle) {
+        return;
+      }
+
+      const isFocusInEntry = Boolean(entrySectionRef.current?.contains(activeEl));
+      const isFocusInExit = Boolean(exitSectionRef.current?.contains(activeEl));
+      const isSmallViewport =
+        typeof window !== 'undefined' && window.innerWidth < 1024;
+
+      const shouldApplyToExit =
+        selectedExitTx !== null &&
+        (isMobilePaymentOpen ||
+          (!isFocusInEntry &&
+            (selectedExitTx.vehicle_type_id === null ||
+              isEditingExitVehicle ||
+              isFocusInExit ||
+              (isSmallViewport && mobileTab === 'exit'))));
+
+      e.preventDefault();
+      if (shouldApplyToExit && selectedExitTx) {
+        setExitVehicleTypeId(matchedVehicle.id);
+        if (selectedExitTx.vehicle_type_id !== null && !isEditingExitVehicle) {
+          setIsEditingExitVehicle(true);
+        }
+      } else {
         setSelectedVehicleId(matchedVehicle.id);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [vehicles, cancellingTx, isQrScannerOpen, isLostTicketOpen, isBulkCancelModalOpen]);
+  }, [
+    vehicles,
+    cancellingTx,
+    isQrScannerOpen,
+    isLostTicketOpen,
+    isBulkCancelModalOpen,
+    offlineClaimTicket,
+    selectedExitTx,
+    isMobilePaymentOpen,
+    isEditingExitVehicle,
+    mobileTab,
+  ]);
 
   const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -587,6 +665,45 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   };
 
+  const selectedExitVehicle = useMemo(() => {
+    if (exitVehicleTypeId === null) {
+      return null;
+    }
+    return vehicles.find((v) => v.id === exitVehicleTypeId) ?? null;
+  }, [vehicles, exitVehicleTypeId]);
+
+  const isUpgradeCategory =
+    selectedExitTx !== null &&
+    selectedExitTx.vehicle_type_id !== null &&
+    selectedExitVehicle !== null &&
+    selectedExitVehicle.id !== selectedExitTx.vehicle_type_id &&
+    selectedExitVehicle.flat_rate > selectedExitTx.flat_rate;
+
+  const isDowngradeCategory =
+    selectedExitTx !== null &&
+    selectedExitTx.vehicle_type_id !== null &&
+    selectedExitVehicle !== null &&
+    selectedExitVehicle.id !== selectedExitTx.vehicle_type_id &&
+    selectedExitVehicle.flat_rate < selectedExitTx.flat_rate;
+
+  const effectiveExitVehicleName = selectedExitVehicle
+    ? selectedExitVehicle.name
+    : (selectedExitTx?.vehicle_name ?? 'Ditentukan di Keluar');
+
+  const effectiveExitRate = selectedExitVehicle
+    ? selectedExitVehicle.flat_rate
+    : selectedExitTx && selectedExitTx.vehicle_type_id !== null
+      ? selectedExitTx.flat_rate
+      : 0;
+
+  const isMissingOptionACategory =
+    selectedExitTx !== null &&
+    selectedExitTx.vehicle_type_id === null &&
+    exitVehicleTypeId === null;
+
+  const isMissingDowngradeReason =
+    isDowngradeCategory && downgradeReason.trim().length < 3;
+
   const handleCompletePayment = async (): Promise<void> => {
     if (!selectedExitTx) return;
     setFeedback(null);
@@ -599,6 +716,22 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       return;
     }
 
+    if (selectedExitTx.vehicle_type_id === null && exitVehicleTypeId === null) {
+      setFeedback({
+        ok: false,
+        text: 'Jenis kendaraan wajib dipilih (shortcut 1–4) untuk karcis dispenser umum.',
+      });
+      return;
+    }
+
+    if (isDowngradeCategory && downgradeReason.trim().length < 3) {
+      setFeedback({
+        ok: false,
+        text: 'Alasan penurunan kategori kendaraan wajib diisi minimal 3 karakter.',
+      });
+      return;
+    }
+
     if (paymentMethod === 'VIP' && !vipReason) {
       setFeedback({
         ok: false,
@@ -606,6 +739,11 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       });
       return;
     }
+
+    const shouldSendVehicleTypeId =
+      selectedExitTx.vehicle_type_id === null ||
+      (exitVehicleTypeId !== null && exitVehicleTypeId !== selectedExitTx.vehicle_type_id);
+    const trimmedDowngradeReason = downgradeReason.trim();
 
     const saveOfflineExit = async (): Promise<void> => {
       const exitTime = new Date().toISOString();
@@ -619,6 +757,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
           exit_shift_id: activeShift.id,
           payment_method: paymentMethod,
           ...(paymentMethod === 'VIP' ? { vip_reason: vipReason } : {}),
+          ...(shouldSendVehicleTypeId && exitVehicleTypeId !== null
+            ? { vehicle_type_id: exitVehicleTypeId }
+            : {}),
+          ...(isDowngradeCategory ? { downgrade_reason: trimmedDowngradeReason } : {}),
         },
         createdAt: exitTime,
       });
@@ -627,15 +769,21 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       const remaining = parkedList.filter((item) => item.id !== selectedExitTx.id);
       setParkedList(remaining);
       setSelectedExitTx(remaining[0] ?? null);
+      if (
+        searchQuery.trim().toUpperCase() === selectedExitTx.ticket_number.toUpperCase()
+      ) {
+        setSearchQuery('');
+      }
       setVipReason('');
       setIsMobilePaymentOpen(false);
       setLastCompletedExit({
         ticketNumber: selectedExitTx.ticket_number,
         plateNumber: selectedExitTx.plate_number ?? '-',
-        vehicleName: selectedExitTx.vehicle_name ?? 'Ditentukan di Keluar',
+        vehicleName: effectiveExitVehicleName,
         entryTimeFormatted: formatTicketDateTimeWib(selectedExitTx.entry_time),
         exitTimeFormatted: formatTicketDateTimeWib(exitTime),
-        amount: paymentMethod === 'VIP' ? 0 : selectedExitTx.flat_rate,
+        amount: paymentMethod === 'VIP' ? 0 : effectiveExitRate,
+        entrySource: selectedExitTx.entry_source,
         paymentMethod,
         isVip: paymentMethod === 'VIP',
         vipReason: paymentMethod === 'VIP' ? vipReason : null,
@@ -659,6 +807,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         transaction_id: selectedExitTx.id,
         payment_method: paymentMethod,
         ...(paymentMethod === 'VIP' ? { vip_reason: vipReason } : {}),
+        ...(shouldSendVehicleTypeId && exitVehicleTypeId !== null
+          ? { vehicle_type_id: exitVehicleTypeId }
+          : {}),
+        ...(isDowngradeCategory ? { downgrade_reason: trimmedDowngradeReason } : {}),
       });
 
       await offlineDb.local_parked.delete(selectedExitTx.id);
@@ -670,17 +822,23 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       const remaining = parkedList.filter((item) => item.id !== selectedExitTx.id);
       setParkedList(remaining);
       setSelectedExitTx(remaining[0] ?? null);
+      if (
+        searchQuery.trim().toUpperCase() === selectedExitTx.ticket_number.toUpperCase()
+      ) {
+        setSearchQuery('');
+      }
       setVipReason('');
       setIsMobilePaymentOpen(false);
       setLastCompletedExit({
         ticketNumber: res.transaction.ticket_number,
         plateNumber: res.transaction.plate_number ?? '-',
-        vehicleName: res.transaction.vehicle_name ?? 'Ditentukan di Keluar',
+        vehicleName: res.transaction.vehicle_name ?? effectiveExitVehicleName,
         entryTimeFormatted: formatTicketDateTimeWib(res.transaction.entry_time),
         exitTimeFormatted: formatTicketDateTimeWib(
           res.transaction.exit_time ?? new Date().toISOString()
         ),
         amount: res.transaction.amount,
+        entrySource: res.transaction.entry_source,
         paymentMethod: res.transaction.payment_method ?? paymentMethod,
         isVip: res.transaction.is_vip === 1 || res.transaction.payment_method === 'VIP',
         vipReason: res.transaction.vip_reason,
@@ -707,6 +865,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     } finally {
       setIsSubmittingExit(false);
     }
+  };
+
+  completePaymentActionRef.current = () => {
+    void handleCompletePayment();
   };
 
   const handleOpenBulkCancelModal = (): void => {
@@ -812,8 +974,174 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const computedTotal = selectedExitTx
     ? paymentMethod === 'VIP'
       ? 0
-      : selectedExitTx.flat_rate
+      : effectiveExitRate
     : 0;
+
+  const trimmedSearchQuery = searchQuery.trim().toUpperCase();
+  const hasExactTicketInParkedList =
+    SIX_DIGIT_TICKET_REGEX.test(trimmedSearchQuery) &&
+    parkedList.some((tx) => tx.ticket_number.toUpperCase() === trimmedSearchQuery);
+  const showOfflineClaimBanner =
+    !isLoadingParked &&
+    SIX_DIGIT_TICKET_REGEX.test(trimmedSearchQuery) &&
+    filteredParkedList.length === 0 &&
+    !hasExactTicketInParkedList;
+
+  const handleOpenOfflineClaimModal = (ticketNumber: string): void => {
+    setOfflineClaimError(null);
+    setOfflineClaimTicket(ticketNumber);
+  };
+
+  const handleOfflineClaimSubmit = async (
+    payload: OfflineClaimSubmitPayload
+  ): Promise<void> => {
+    if (!activeShift) {
+      setOfflineClaimError(
+        'Belum ada shift aktif. Buka shift terlebih dahulu sebelum memproses klaim karcis.'
+      );
+      return;
+    }
+
+    const claimId = crypto.randomUUID();
+    const matchedVehicle = vehicles.find((v) => v.id === payload.vehicleTypeId);
+
+    const queueOfflineClaim = async (): Promise<void> => {
+      const exitTime = new Date().toISOString();
+      const offlineAmount =
+        payload.paymentMethod === 'VIP' ? 0 : (matchedVehicle?.flat_rate ?? 0);
+
+      await offlineDb.sync_queue.add({
+        idempotencyKey: `offline-claim:${claimId}`,
+        operation: 'OFFLINE_CLAIM',
+        payload: {
+          id: claimId,
+          ticket_number: payload.ticketNumber,
+          vehicle_type_id: payload.vehicleTypeId,
+          payment_method: payload.paymentMethod,
+          ...(payload.paymentMethod === 'VIP' && payload.vipReason
+            ? { vip_reason: payload.vipReason }
+            : {}),
+          exit_shift_id: activeShift.id,
+          entry_time_estimate: exitTime,
+          exit_time: exitTime,
+        },
+        createdAt: exitTime,
+      });
+
+      const localMatches = parkedList.filter(
+        (item) => item.ticket_number.toUpperCase() === payload.ticketNumber.toUpperCase()
+      );
+      if (localMatches.length > 0) {
+        const matchIds = localMatches.map((item) => item.id);
+        await offlineDb.local_parked.bulkDelete(matchIds);
+        const matchIdSet = new Set(matchIds);
+        const remaining = parkedList.filter((item) => !matchIdSet.has(item.id));
+        setParkedList(remaining);
+        setSelectedExitTx((prev) =>
+          prev && matchIdSet.has(prev.id) ? (remaining[0] ?? null) : prev
+        );
+      }
+
+      await onQueueChanged();
+      setOfflineClaimTicket(null);
+      setOfflineClaimError(null);
+      setSearchQuery('');
+      setLastCompletedExit({
+        ticketNumber: payload.ticketNumber,
+        plateNumber: '-',
+        vehicleName: matchedVehicle?.name ?? 'Kendaraan',
+        entryTimeFormatted: formatTicketDateTimeWib(exitTime),
+        exitTimeFormatted: formatTicketDateTimeWib(exitTime),
+        amount: offlineAmount,
+        entrySource: 'DISPENSER',
+        paymentMethod: payload.paymentMethod,
+        isVip: payload.paymentMethod === 'VIP',
+        vipReason: payload.paymentMethod === 'VIP' ? (payload.vipReason ?? null) : null,
+        receiptType: 'EXIT',
+      });
+
+      setFeedback({
+        ok: true,
+        text: `Mode Offline: Klaim manual karcis dispenser ${payload.ticketNumber} (${matchedVehicle?.name ?? '-'}) disimpan ke antrean sync.`,
+      });
+    };
+
+    setIsSubmittingOfflineClaim(true);
+    setOfflineClaimError(null);
+    setFeedback(null);
+    try {
+      if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        await queueOfflineClaim();
+        return;
+      }
+
+      const res = await api.parking.exitOfflineClaim({
+        id: claimId,
+        ticket_number: payload.ticketNumber,
+        vehicle_type_id: payload.vehicleTypeId,
+        payment_method: payload.paymentMethod,
+        ...(payload.paymentMethod === 'VIP' && payload.vipReason
+          ? { vip_reason: payload.vipReason }
+          : {}),
+        exit_shift_id: activeShift.id,
+      });
+
+      await offlineDb.local_parked.delete(res.transaction.id);
+      const remaining = parkedList.filter(
+        (item) =>
+          item.id !== res.transaction.id &&
+          item.ticket_number.toUpperCase() !== res.transaction.ticket_number.toUpperCase()
+      );
+      setParkedList(remaining);
+      setSelectedExitTx((prev) =>
+        prev &&
+        (prev.id === res.transaction.id ||
+          prev.ticket_number.toUpperCase() === res.transaction.ticket_number.toUpperCase())
+          ? (remaining[0] ?? null)
+          : prev
+      );
+
+      if (res.activeShift) {
+        onActiveShiftChange(res.activeShift);
+      }
+
+      setOfflineClaimTicket(null);
+      setOfflineClaimError(null);
+      setSearchQuery('');
+      setLastCompletedExit({
+        ticketNumber: res.transaction.ticket_number,
+        plateNumber: res.transaction.plate_number ?? '-',
+        vehicleName: res.transaction.vehicle_name ?? matchedVehicle?.name ?? 'Kendaraan',
+        entryTimeFormatted: formatTicketDateTimeWib(res.transaction.entry_time),
+        exitTimeFormatted: formatTicketDateTimeWib(
+          res.transaction.exit_time ?? new Date().toISOString()
+        ),
+        amount: res.transaction.amount,
+        entrySource: res.transaction.entry_source ?? 'DISPENSER',
+        paymentMethod: res.transaction.payment_method ?? payload.paymentMethod,
+        isVip: res.transaction.is_vip === 1 || res.transaction.payment_method === 'VIP',
+        vipReason: res.transaction.vip_reason,
+        receiptType: 'EXIT',
+      });
+
+      setFeedback({
+        ok: true,
+        text: `Klaim manual karcis dispenser ${res.transaction.ticket_number} (${res.transaction.vehicle_name ?? '-'}) selesai — ${
+          res.transaction.payment_method === 'VIP'
+            ? `Gratis / VIP (${res.transaction.vip_reason ?? '-'})`
+            : formatRupiah(res.transaction.amount)
+        }.`,
+      });
+    } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        await queueOfflineClaim();
+      } else {
+        setOfflineClaimError(err.message);
+      }
+    } finally {
+      setIsSubmittingOfflineClaim(false);
+    }
+  };
 
   const handleSelectExitVehicle = (tx: ParkingTransaction): void => {
     setSelectedExitTx(tx);
@@ -821,6 +1149,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   };
 
   const selectMatchedTicketFromScanner = (tx: ParkingTransaction): void => {
+    if (parkedFilter !== 'all') {
+      const visibleUnderFilter =
+        parkedFilter === 'overnight'
+          ? isOvernightParked(tx.entry_time, nowMs)
+          : tx.entry_source === 'DISPENSER';
+      if (!visibleUnderFilter) {
+        handleSelectParkedFilter('all');
+      }
+    }
     setSelectedExitTx(tx);
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setMobileTab('exit');
@@ -1047,35 +1384,156 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       );
     }
 
+    const showVehiclePickerGrid =
+      selectedExitTx.vehicle_type_id === null || isEditingExitVehicle;
+
     return (
       <>
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
-          <div>
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+          <div className="min-w-0">
             <p className="text-xs font-semibold text-[#475569]">
               Detail Pembayaran • {selectedExitTx.ticket_number}
             </p>
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-1">
+            <div className="flex flex-wrap items-center gap-2 mt-1">
               <span className="font-mono-tabular text-xl font-extrabold text-[#0F172A]">
                 {selectedExitTx.plate_number || 'Tanpa Plat'}
               </span>
-              {selectedExitTx.entry_source === 'DISPENSER' && (
-                <span className="px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#2563EB]/30 text-[11px] font-bold text-[#2563EB]">
-                  Dispenser
-                </span>
-              )}
-              <span className="px-2.5 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-semibold text-[#475569]">
-                {selectedExitTx.vehicle_name || 'Ditentukan di Keluar'}
-              </span>
+              {renderEntrySourceBadges(selectedExitTx)}
             </div>
+
+            {selectedExitTx.vehicle_type_id !== null && (
+              <div className="flex flex-wrap items-center gap-2 mt-2">
+                <span className="px-2.5 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-bold text-[#0F172A]">
+                  {effectiveExitVehicleName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingExitVehicle((prev) => !prev)}
+                  className="min-h-[30px] px-2.5 rounded-md border border-[#CBD5E1] bg-[#FFFFFF] hover:bg-[#EFF6FF] hover:border-[#2563EB]/40 text-xs font-semibold text-[#2563EB] transition-colors"
+                >
+                  {isEditingExitVehicle ? 'Tutup Ubah Jenis' : 'Ubah Jenis'}
+                </button>
+                {isUpgradeCategory && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#DCFCE7] border border-[#16A34A]/30 text-[11px] font-bold text-[#15803D]">
+                    Upgrade Kategori
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="text-left sm:text-right">
+          <div className="text-left sm:text-right shrink-0">
             <p className="text-xs font-semibold text-[#475569]">Total Tagihan</p>
             <p className="font-mono-tabular text-2xl font-extrabold text-[#0F172A]">
-              {formatRupiah(computedTotal)}
+              {isMissingOptionACategory ? 'Pilih Jenis' : formatRupiah(computedTotal)}
             </p>
           </div>
         </div>
+
+        {showVehiclePickerGrid && (
+          <div
+            className={`p-3.5 rounded-lg border space-y-2.5 ${
+              selectedExitTx.vehicle_type_id === null
+                ? 'border-2 border-[#2563EB]/45 bg-[#EFF6FF]/65'
+                : 'border-[#CBD5E1] bg-[#FFFFFF]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span
+                className={`text-xs font-bold uppercase tracking-wider ${
+                  selectedExitTx.vehicle_type_id === null
+                    ? 'text-[#1D4ED8]'
+                    : 'text-[#0F172A]'
+                }`}
+              >
+                {selectedExitTx.vehicle_type_id === null
+                  ? 'Wajib Pilih Jenis Kendaraan'
+                  : 'Ubah Kategori Kendaraan'}
+              </span>
+              <span className="text-[11px] font-medium text-[#475569]">
+                Tekan [1–4] atau ketuk
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {vehicles.slice(0, 4).map((vehicle) => {
+                const isSelected = exitVehicleTypeId === vehicle.id;
+                return (
+                  <button
+                    key={vehicle.id}
+                    type="button"
+                    onClick={() => setExitVehicleTypeId(vehicle.id)}
+                    className={`min-h-[58px] p-2.5 rounded-lg text-left transition-all min-w-0 ${
+                      isSelected
+                        ? 'border-2 border-[#2563EB] bg-[#FFFFFF] shadow-sm'
+                        : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className={`inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded border font-mono-tabular text-[11px] font-bold shrink-0 ${
+                          isSelected
+                            ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                            : 'bg-[#F8FAFC] text-[#475569] border-[#CBD5E1]'
+                        }`}
+                      >
+                        [{vehicle.shortcut_key}]
+                      </span>
+                      <span className="font-mono-tabular text-xs font-bold text-[#2563EB] truncate">
+                        {formatRupiah(vehicle.flat_rate)}
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-[#0F172A] mt-1 truncate">
+                      {vehicle.name}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {isDowngradeCategory && selectedExitVehicle && (
+          <div className="p-3.5 rounded-lg border-2 border-orange-400 bg-orange-50 text-orange-950 space-y-2.5">
+            <div className="flex items-start gap-2 text-xs font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-orange-600 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-bold">
+                  Penurunan Kategori: {selectedExitTx.vehicle_name ?? '-'} →{' '}
+                  {selectedExitVehicle.name}
+                </p>
+                <p className="text-[11px] text-orange-900 mt-0.5">
+                  Tarif turun dari {formatRupiah(selectedExitTx.flat_rate)} menjadi{' '}
+                  {formatRupiah(selectedExitVehicle.flat_rate)}. Alasan wajib dicatat di Log
+                  Audit.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="exit-downgrade-reason-input"
+                className="block text-xs font-bold text-orange-950 mb-1"
+              >
+                Alasan Penurunan Kategori <span className="text-[#DC2626]">*</span>
+              </label>
+              <input
+                id="exit-downgrade-reason-input"
+                type="text"
+                maxLength={160}
+                value={downgradeReason}
+                onChange={(e) => setDowngradeReason(e.target.value)}
+                placeholder="Contoh: Salah input saat masuk, kendaraan sebenarnya Motor"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-orange-300 bg-[#FFFFFF] text-sm text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-600"
+              />
+              {downgradeReason.trim().length > 0 && downgradeReason.trim().length < 3 && (
+                <p className="text-[11px] font-semibold text-[#DC2626] mt-1">
+                  Masukkan minimal 3 karakter alasan penurunan kategori.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         {isOvernightParked(selectedExitTx.entry_time, nowMs) && (
           <div className="p-3 rounded-lg border border-[#D97706]/40 bg-[#FEF3C7] text-[#92400E] text-xs font-semibold flex items-start gap-2">
@@ -1091,46 +1549,59 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => setPaymentMethod('CASH')}
-            className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+            className={`min-h-[44px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all min-w-0 ${
               paymentMethod === 'CASH'
                 ? 'bg-[#16A34A] text-white border-2 border-[#16A34A]'
                 : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#DCFCE7]/40'
             }`}
           >
-            <Banknote className="w-4 h-4" />
-            <span>Tunai</span>
+            <Banknote className="w-4 h-4 shrink-0" />
+            <span className="truncate">Tunai</span>
           </button>
 
           <button
             type="button"
             onClick={() => setPaymentMethod('QRIS')}
-            className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+            className={`min-h-[44px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all min-w-0 ${
               paymentMethod === 'QRIS'
                 ? 'bg-[#2563EB] text-white border-2 border-[#2563EB]'
                 : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#EFF6FF]'
             }`}
           >
-            <QrCode className="w-4 h-4" />
-            <span>QRIS Statis</span>
+            <QrCode className="w-4 h-4 shrink-0" />
+            <span className="truncate">QRIS Statis</span>
           </button>
 
           <button
             type="button"
             onClick={() => setPaymentMethod('VIP')}
-            className={`min-h-[44px] px-3 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+            className={`min-h-[44px] px-2 sm:px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all min-w-0 ${
               paymentMethod === 'VIP'
                 ? 'bg-[#7C3AED] text-white border-2 border-[#7C3AED]'
                 : 'bg-[#FFFFFF] text-[#0F172A] border border-[#E2E8F0] hover:bg-[#F3E8FF]/60'
             }`}
           >
-            <Crown className="w-4 h-4" />
-            <span>Gratis / VIP</span>
+            <Crown className="w-4 h-4 shrink-0" />
+            <span className="truncate">Gratis / VIP</span>
           </button>
         </div>
+
+        {paymentMethod === 'CASH' && !isMissingOptionACategory && (
+          <CashTenderCalculator
+            totalAmount={computedTotal}
+            cashReceived={cashReceived}
+            onCashReceivedChange={setCashReceived}
+            inputId="exit-cash-received-input"
+          />
+        )}
+
+        {paymentMethod === 'QRIS' && !isMissingOptionACategory && (
+          <QrisContrastCard amount={computedTotal} />
+        )}
 
         {paymentMethod === 'VIP' && (
           <div>
@@ -1158,12 +1629,32 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
         <button
           type="button"
-          disabled={isSubmittingExit || !activeShift}
+          disabled={
+            isSubmittingExit ||
+            !activeShift ||
+            isMissingOptionACategory ||
+            isMissingDowngradeReason
+          }
           onClick={() => void handleCompletePayment()}
-          className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <CheckCircle2 className="w-5 h-5" />
-          <span>{isSubmittingExit ? 'Menyimpan...' : 'Selesaikan Pembayaran'}</span>
+          <CheckCircle2 className="w-5 h-5 shrink-0" />
+          <span>
+            {isSubmittingExit
+              ? 'Menyimpan...'
+              : isMissingOptionACategory
+                ? 'Pilih Jenis Kendaraan Dahulu'
+                : isMissingDowngradeReason
+                  ? 'Isi Alasan Penurunan Kategori'
+                  : 'Selesaikan Pembayaran'}
+            {!isSubmittingExit &&
+              !isMissingOptionACategory &&
+              !isMissingDowngradeReason && (
+                <span className="hidden lg:inline text-xs font-semibold opacity-80 ml-1">
+                  [Ctrl+Enter]
+                </span>
+              )}
+          </span>
         </button>
       </>
     );
@@ -1252,6 +1743,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* PANEL KIRI (45% -> 5 cols): Kendaraan Masuk (Entry) */}
         <section
+          ref={entrySectionRef}
           className={`${
             mobileTab === 'entry' ? 'block' : 'hidden'
           } lg:block lg:col-span-5 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden`}
@@ -1346,6 +1838,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
         {/* PANEL KANAN (55% -> 7 cols): Kendaraan Keluar & Pembayaran (Exit) */}
         <section
+          ref={exitSectionRef}
           className={`${
             mobileTab === 'exit' ? 'flex' : 'hidden'
           } lg:flex lg:col-span-7 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex-col`}
@@ -1432,6 +1925,29 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 <span>Scan QR</span>
               </button>
             </div>
+
+            {showOfflineClaimBanner && (
+              <div className="p-3.5 rounded-lg border-2 border-[#2563EB]/35 bg-[#EFF6FF] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <Ticket className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
+                  <p className="text-xs sm:text-sm font-semibold text-[#1E3A8A] min-w-0 break-words">
+                    Nomor karcis{' '}
+                    <span className="font-mono-tabular font-extrabold">
+                      [{trimmedSearchQuery}]
+                    </span>{' '}
+                    belum ditemukan (kemungkinan dispenser sedang offline).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenOfflineClaimModal(trimmedSearchQuery)}
+                  className="w-full sm:w-auto min-h-[42px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
+                >
+                  <Ticket className="w-4 h-4 shrink-0" />
+                  <span>Proses Karcis Dispenser Manual</span>
+                </button>
+              </div>
+            )}
 
             {/* Filter Pill Khusus */}
             <div className="flex flex-wrap items-center gap-2">
@@ -1932,6 +2448,25 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             }
           }}
           onSubmit={handleLostTicketSubmit}
+        />
+      )}
+
+      {offlineClaimTicket !== null && (
+        <OfflineClaimModal
+          isOpen={offlineClaimTicket !== null}
+          ticketNumber={offlineClaimTicket}
+          vehicles={vehicles}
+          activeShift={activeShift}
+          isOnline={isOnline}
+          isSubmitting={isSubmittingOfflineClaim}
+          errorMessage={offlineClaimError}
+          onClose={() => {
+            if (!isSubmittingOfflineClaim) {
+              setOfflineClaimTicket(null);
+              setOfflineClaimError(null);
+            }
+          }}
+          onSubmit={handleOfflineClaimSubmit}
         />
       )}
 
