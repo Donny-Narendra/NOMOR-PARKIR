@@ -11,23 +11,32 @@ import {
 } from 'lucide-react';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
-import { loadPrinterConfig } from '../lib/printer';
+import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import type {
   DispenserDeviceConfig,
+  ParkingTransaction,
   ShiftRecord,
   UserPublic,
   VehicleType,
 } from '../types/domain';
 import {
+  getNextDailyTicketNumber,
+  getOrCreateDevicePrefix,
+  syncLocalDailySequence,
+} from '../utils/devicePrefix';
+import {
   clampPaperRollCapacity,
   DISPENSER_CONFIG_CHANGED_EVENT,
   getPaperRollRemaining,
+  incrementPaperRollUsed,
   isPaperRollLow,
   loadCachedLostTicketFine,
   loadDispenserConfig,
   saveCachedLostTicketFine,
 } from '../utils/dispenserConfig';
+import { playErrorBeep, speakTicketPrintedPrompt } from '../utils/kioskAudio';
+import { formatEntryDateTimeWib2DigitYear } from '../utils/qrCodeSvg';
 
 export interface DispenserKioskPageProps {
   user: UserPublic;
@@ -40,6 +49,28 @@ export interface DispenserKioskPageProps {
 }
 
 type PaperSeverity = 'ok' | 'amber' | 'red';
+
+interface WakeLockSentinelLike {
+  released: boolean;
+  release: () => Promise<void>;
+}
+
+interface NavigatorWithWakeLock {
+  wakeLock?: {
+    request: (type: 'screen') => Promise<WakeLockSentinelLike>;
+  };
+}
+
+function isIgnoredKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName.toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  return Boolean(target.closest('[data-kiosk-ignore-hotkey="true"]'));
+}
 
 function formatRupiah(amount: number): string {
   return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -74,11 +105,11 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
   );
   const [vehicles, setVehicles] = useState<VehicleType[]>([]);
   const [lostTicketFine, setLostTicketFine] = useState<number>(() => loadCachedLostTicketFine());
-  const [lastTicketNumber] = useState<string | null>(null);
-  const [isProcessing] = useState<boolean>(false);
-  const [printingTicketNumber] = useState<string | null>(null);
-  const [cooldownSecondsLeft] = useState<number>(0);
-  const [cooldownProgressPercent] = useState<number>(0);
+  const [lastTicketNumber, setLastTicketNumber] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [printingTicketNumber, setPrintingTicketNumber] = useState<string | null>(null);
+  const [cooldownSecondsLeft, setCooldownSecondsLeft] = useState<number>(0);
+  const [cooldownProgressPercent, setCooldownProgressPercent] = useState<number>(0);
   const [printError, setPrintError] = useState<string | null>(null);
   const [shiftInitError, setShiftInitError] = useState<string | null>(null);
   const [isOpeningShift, setIsOpeningShift] = useState<boolean>(false);
@@ -87,15 +118,42 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
   const activeShiftRef = useRef<ShiftRecord | null>(activeShift);
   const openingShiftPromiseRef = useRef<Promise<ShiftRecord> | null>(null);
   const exitTapTimestampsRef = useRef<number[]>([]);
+  const isProcessingRef = useRef<boolean>(false);
+  const cooldownUntilRef = useRef<number>(0);
+  const cooldownTimerRef = useRef<number | null>(null);
+  const keyboardHeldRef = useRef<boolean>(false);
+  const gamepadWasPressedRef = useRef<boolean>(false);
+  const wakeLockSentinelRef = useRef<WakeLockSentinelLike | null>(null);
+  const configRef = useRef<DispenserDeviceConfig>(config);
+  const lockedVehicleRef = useRef<VehicleType | null>(null);
+  const lostTicketFineRef = useRef<number>(lostTicketFine);
+  const onExitToSettingsRef = useRef<() => void>(onExitToSettings);
+  const triggerPrintRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     activeShiftRef.current = activeShift;
   }, [activeShift]);
 
   useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    lostTicketFineRef.current = lostTicketFine;
+  }, [lostTicketFine]);
+
+  useEffect(() => {
+    onExitToSettingsRef.current = onExitToSettings;
+  }, [onExitToSettings]);
+
+  useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (cooldownTimerRef.current !== null) {
+        window.clearInterval(cooldownTimerRef.current);
+        cooldownTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -277,10 +335,364 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
     return vehicles.find((v) => v.id === config.lockedVehicleTypeId) ?? null;
   }, [vehicles, config.lockedVehicleTypeId]);
 
+  useEffect(() => {
+    lockedVehicleRef.current = lockedVehicle;
+  }, [lockedVehicle]);
+
   const isOptionB = config.laneMode === 'OPTION_B_LOCKED' && lockedVehicle !== null;
   const paperCapacity = clampPaperRollCapacity(config.paperRollCapacity);
   const paperRemaining = getPaperRollRemaining(config);
   const paperSeverity = getPaperSeverity(config);
+
+  const startCooldown = useCallback((seconds: number): void => {
+    if (cooldownTimerRef.current !== null) {
+      window.clearInterval(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
+
+    const safeSeconds = Math.max(1, Math.round(seconds));
+    const totalMs = safeSeconds * 1000;
+    cooldownUntilRef.current = Date.now() + totalMs;
+
+    if (isMountedRef.current) {
+      setCooldownSecondsLeft(safeSeconds);
+      setCooldownProgressPercent(100);
+    }
+
+    const timerId = window.setInterval(() => {
+      const remainingMs = Math.max(0, cooldownUntilRef.current - Date.now());
+      if (remainingMs <= 0) {
+        window.clearInterval(timerId);
+        cooldownTimerRef.current = null;
+        cooldownUntilRef.current = 0;
+        if (isMountedRef.current) {
+          setCooldownSecondsLeft(0);
+          setCooldownProgressPercent(0);
+        }
+        return;
+      }
+
+      if (isMountedRef.current) {
+        setCooldownSecondsLeft(Math.ceil(remainingMs / 1000));
+        setCooldownProgressPercent(Math.round((remainingMs / totalMs) * 100));
+      }
+    }, 100);
+
+    cooldownTimerRef.current = timerId;
+  }, []);
+
+  const triggerDispenserPrint = useCallback(async (): Promise<void> => {
+    if (isProcessingRef.current || Date.now() < cooldownUntilRef.current) {
+      return;
+    }
+
+    isProcessingRef.current = true;
+    if (isMountedRef.current) {
+      setIsProcessing(true);
+      setPrintingTicketNumber(null);
+      setPrintError(null);
+      setShiftInitError(null);
+    }
+
+    try {
+      const shift = await ensureActiveShift();
+      const currentConfig = configRef.current;
+      const currentLockedVehicle = lockedVehicleRef.current;
+      const isOptionBNow =
+        currentConfig.laneMode === 'OPTION_B_LOCKED' && currentLockedVehicle !== null;
+      const vehicleTypeId =
+        isOptionBNow && currentLockedVehicle ? currentLockedVehicle.id : null;
+      const vehicleName =
+        isOptionBNow && currentLockedVehicle ? currentLockedVehicle.name : null;
+      const amount = isOptionBNow && currentLockedVehicle ? currentLockedVehicle.flat_rate : 0;
+
+      const saveOfflineDispenserEntry = async (): Promise<ParkingTransaction> => {
+        const txId = crypto.randomUUID();
+        const now = new Date();
+        const entryTime = now.toISOString();
+        const ticketNumber = getNextDailyTicketNumber(now);
+        const billingMonth = entryTime.slice(0, 7);
+
+        const offlineTx: ParkingTransaction = {
+          id: txId,
+          ticket_number: ticketNumber,
+          plate_number: null,
+          vehicle_type_id: vehicleTypeId,
+          vehicle_name: vehicleName,
+          flat_rate: amount,
+          shortcut_key:
+            isOptionBNow && currentLockedVehicle ? currentLockedVehicle.shortcut_key : null,
+          entry_source: 'DISPENSER',
+          entry_time: entryTime,
+          exit_time: null,
+          entry_shift_id: shift.id,
+          exit_shift_id: null,
+          status: 'PARKED',
+          payment_method: null,
+          amount,
+          is_vip: 0,
+          vip_reason: null,
+          billing_month: billingMonth,
+          created_at: entryTime,
+        };
+
+        await offlineDb.local_parked.put(offlineTx);
+        await offlineDb.sync_queue.add({
+          idempotencyKey: `entry:${txId}`,
+          operation: 'PARKING_ENTRY',
+          payload: {
+            id: txId,
+            ticket_number: ticketNumber,
+            entry_source: 'DISPENSER',
+            plate_number: null,
+            vehicle_type_id: vehicleTypeId,
+            entry_time: entryTime,
+            entry_shift_id: shift.id,
+            billing_month: billingMonth,
+          },
+          createdAt: entryTime,
+        });
+        await onQueueChanged();
+        return offlineTx;
+      };
+
+      let tx: ParkingTransaction;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        tx = await saveOfflineDispenserEntry();
+      } else {
+        try {
+          const { transaction } = await api.parking.entry({
+            id: crypto.randomUUID(),
+            entry_source: 'DISPENSER',
+            plate_number: null,
+            vehicle_type_id: vehicleTypeId,
+            device_prefix: getOrCreateDevicePrefix(),
+          });
+          syncLocalDailySequence(transaction.ticket_number);
+          await offlineDb.local_parked.put(transaction);
+          tx = transaction;
+        } catch (entryErr: unknown) {
+          if (!(entryErr instanceof ApiClientError)) {
+            tx = await saveOfflineDispenserEntry();
+          } else {
+            throw entryErr;
+          }
+        }
+      }
+
+      if (isMountedRef.current) {
+        setPrintingTicketNumber(tx.ticket_number);
+      }
+
+      const entryTimeFormatted = formatEntryDateTimeWib2DigitYear(tx.entry_time);
+      const printResult = await printParkingTicket({
+        ticketNumber: tx.ticket_number,
+        plateNumber: null,
+        vehicleName,
+        entryTimeFormatted,
+        amount,
+        receiptType: 'ENTRY',
+        entrySource: 'DISPENSER',
+        isGeneralDispenser: !isOptionBNow,
+        lostTicketFine: lostTicketFineRef.current,
+      });
+
+      if (printResult.ok) {
+        speakTicketPrintedPrompt(currentConfig.audioEnabled);
+        const updatedCfg = incrementPaperRollUsed(1);
+        if (isMountedRef.current) {
+          setConfig(updatedCfg);
+          setLastTicketNumber(tx.ticket_number);
+        }
+      } else {
+        playErrorBeep();
+        if (isMountedRef.current) {
+          setPrintError(printResult.message);
+        }
+      }
+
+      startCooldown(currentConfig.cooldownSeconds);
+    } catch (err: unknown) {
+      if (
+        err instanceof ApiClientError &&
+        err.status === 400 &&
+        err.message.toLowerCase().includes('shift')
+      ) {
+        activeShiftRef.current = null;
+        onActiveShiftChange(null);
+      }
+      playErrorBeep();
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal mencatat atau mencetak karcis dispenser. Silakan hubungi petugas.';
+      if (isMountedRef.current) {
+        setPrintError(message);
+      }
+    } finally {
+      isProcessingRef.current = false;
+      if (isMountedRef.current) {
+        setIsProcessing(false);
+        setPrintingTicketNumber(null);
+      }
+    }
+  }, [ensureActiveShift, onActiveShiftChange, onQueueChanged, startCooldown]);
+
+  useEffect(() => {
+    triggerPrintRef.current = triggerDispenserPrint;
+  }, [triggerDispenserPrint]);
+
+  // Screen Wake Lock API: jaga layar tetap menyala + re-acquire pada visibilitychange
+  useEffect(() => {
+    let isDisposed = false;
+
+    const acquireWakeLock = async (): Promise<void> => {
+      if (
+        isDisposed ||
+        typeof navigator === 'undefined' ||
+        typeof document === 'undefined' ||
+        document.visibilityState !== 'visible'
+      ) {
+        return;
+      }
+
+      const wakeLockApi = (navigator as unknown as NavigatorWithWakeLock).wakeLock;
+      if (!wakeLockApi) {
+        return;
+      }
+
+      try {
+        const sentinel = await wakeLockApi.request('screen');
+        if (isDisposed) {
+          await sentinel.release().catch(() => undefined);
+          return;
+        }
+        wakeLockSentinelRef.current = sentinel;
+      } catch {
+        // Abaikan jika browser/baterai menolak Wake Lock sementara
+      }
+    };
+
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') {
+        const current = wakeLockSentinelRef.current;
+        if (!current || current.released) {
+          void acquireWakeLock();
+        }
+      }
+    };
+
+    void acquireWakeLock();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      isDisposed = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      const current = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (current && !current.released) {
+        void current.release().catch(() => undefined);
+      }
+    };
+  }, []);
+
+  // Keyboard Input (Enter / Spasi) dengan Release-Required Lock + Shortcut Keluar Ctrl+Shift+S
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        onExitToSettingsRef.current();
+        return;
+      }
+
+      if (event.key !== 'Enter' && event.code !== 'Space' && event.key !== ' ') {
+        return;
+      }
+
+      if (isIgnoredKeyboardTarget(event.target)) {
+        return;
+      }
+
+      event.preventDefault();
+      if (event.repeat || keyboardHeldRef.current) {
+        return;
+      }
+
+      keyboardHeldRef.current = true;
+      void triggerPrintRef.current();
+    };
+
+    const handleKeyUp = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter' || event.code === 'Space' || event.key === ' ') {
+        keyboardHeldRef.current = false;
+      }
+    };
+
+    const handleWindowBlur = (): void => {
+      keyboardHeldRef.current = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, []);
+
+  // USB Arcade Encoder (Gamepad API via requestAnimationFrame ringan) dengan Release-Required Lock
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return;
+    }
+
+    let rafId = 0;
+    let isDisposed = false;
+
+    const scanGamepads = (): void => {
+      if (isDisposed) {
+        return;
+      }
+
+      const pads = navigator.getGamepads();
+      let anyPressed = false;
+
+      for (let i = 0; i < pads.length; i += 1) {
+        const pad = pads[i];
+        if (!pad || !pad.connected) {
+          continue;
+        }
+        for (let j = 0; j < pad.buttons.length; j += 1) {
+          if (pad.buttons[j]?.pressed) {
+            anyPressed = true;
+            break;
+          }
+        }
+        if (anyPressed) {
+          break;
+        }
+      }
+
+      if (anyPressed && !gamepadWasPressedRef.current) {
+        gamepadWasPressedRef.current = true;
+        void triggerPrintRef.current();
+      } else if (!anyPressed) {
+        gamepadWasPressedRef.current = false;
+      }
+
+      rafId = window.requestAnimationFrame(scanGamepads);
+    };
+
+    rafId = window.requestAnimationFrame(scanGamepads);
+
+    return () => {
+      isDisposed = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   const handleCornerSecretTap = (): void => {
     const now = Date.now();
@@ -294,12 +706,7 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
   };
 
   const handleMainButtonClick = (): void => {
-    setPrintError(null);
-    void ensureActiveShift().catch((err: unknown) => {
-      setShiftInitError(
-        err instanceof Error && err.message ? err.message : 'Gagal membuka shift dispenser.'
-      );
-    });
+    void triggerDispenserPrint();
   };
 
   const isDark = config.darkIdleMode;
