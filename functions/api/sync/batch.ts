@@ -185,9 +185,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const exitTxIdSet = new Set<string>();
   const entryTxIdSet = new Set<string>();
   const dispenserTicketSet = new Set<string>();
+  const offlineClaimTicketSet = new Set<string>();
   let minDispenserDate: string | null = null;
   let maxDispenserDate: string | null = null;
   let hasInvalidDispenserDate = false;
+  let minClaimDate: string | null = null;
+  let maxClaimDate: string | null = null;
+  let hasInvalidClaimDate = false;
 
   for (const rawItem of items) {
     if (!rawItem || typeof rawItem.idempotencyKey !== 'string' || !rawItem.payload) {
@@ -240,6 +244,41 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       ) {
         exitTxIdSet.add(rawItem.payload.transaction_id);
       }
+    } else if (rawItem.operation === 'OFFLINE_CLAIM') {
+      if (
+        typeof rawItem.payload.exit_shift_id === 'number' &&
+        Number.isFinite(rawItem.payload.exit_shift_id)
+      ) {
+        shiftIdSet.add(rawItem.payload.exit_shift_id);
+      }
+      if (typeof rawItem.payload.id === 'string' && UUID_V4_REGEX.test(rawItem.payload.id)) {
+        entryTxIdSet.add(rawItem.payload.id);
+      }
+      const claimTicket =
+        typeof rawItem.payload.ticket_number === 'string'
+          ? rawItem.payload.ticket_number.trim()
+          : '';
+      if (claimTicket.length > 0) {
+        offlineClaimTicketSet.add(claimTicket);
+      }
+      const claimDateSource =
+        typeof rawItem.payload.entry_time_estimate === 'string' &&
+        rawItem.payload.entry_time_estimate.length >= 10
+          ? rawItem.payload.entry_time_estimate
+          : typeof rawItem.payload.exit_time === 'string' && rawItem.payload.exit_time.length >= 10
+            ? rawItem.payload.exit_time
+            : new Date().toISOString();
+      const claimDate = claimDateSource.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(claimDate)) {
+        if (minClaimDate === null || claimDate < minClaimDate) {
+          minClaimDate = claimDate;
+        }
+        if (maxClaimDate === null || claimDate > maxClaimDate) {
+          maxClaimDate = claimDate;
+        }
+      } else {
+        hasInvalidClaimDate = true;
+      }
     }
   }
 
@@ -280,7 +319,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const txCheckStmts = txIdChunks.map((chunk) => {
     const placeholders = chunk.map(() => '?').join(', ');
     return context.env.DB.prepare(
-      `SELECT pt.id, pt.status, pt.ticket_number, pt.plate_number, pt.entry_shift_id, pt.billing_month, pt.entry_source, vt.name AS vehicle_name, COALESCE(vt.flat_rate, 0) AS flat_rate
+      `SELECT pt.id, pt.status, pt.ticket_number, pt.plate_number, pt.vehicle_type_id, pt.entry_shift_id, pt.billing_month, pt.entry_source, vt.name AS vehicle_name, COALESCE(vt.flat_rate, 0) AS flat_rate
        FROM parking_transactions pt
        LEFT JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
        WHERE pt.id IN (${placeholders})`
@@ -311,12 +350,36 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     ).bind(...chunk);
   });
 
+  const useClaimDateBounds =
+    !hasInvalidClaimDate && minClaimDate !== null && maxClaimDate !== null;
+  const offlineClaimTicketChunks = chunkArray(
+    Array.from(offlineClaimTicketSet),
+    useClaimDateBounds ? D1_MAX_BIND_PARAMS - 2 : D1_MAX_BIND_PARAMS
+  );
+  const offlineClaimCheckStmts = offlineClaimTicketChunks.map((chunk) => {
+    const placeholders = chunk.map(() => '?').join(', ');
+    if (useClaimDateBounds && minClaimDate !== null && maxClaimDate !== null) {
+      return context.env.DB.prepare(
+        `SELECT id, ticket_number, substr(entry_time, 1, 10) AS entry_date, status, entry_shift_id, billing_month, plate_number, vehicle_type_id
+         FROM parking_transactions
+         WHERE entry_time >= ? AND entry_time < ?
+           AND ticket_number IN (${placeholders})`
+      ).bind(minClaimDate, `${maxClaimDate}\uffff`, ...chunk);
+    }
+    return context.env.DB.prepare(
+      `SELECT id, ticket_number, substr(entry_time, 1, 10) AS entry_date, status, entry_shift_id, billing_month, plate_number, vehicle_type_id
+       FROM parking_transactions
+       WHERE ticket_number IN (${placeholders})`
+    ).bind(...chunk);
+  });
+
   const preloadResults = await context.env.DB.batch([
     latestShiftStmt,
     vehiclesStmt,
     ...shiftCheckStmts,
     ...txCheckStmts,
     ...dispenserCheckStmts,
+    ...offlineClaimCheckStmts,
   ]);
 
   const latestShiftRow =
@@ -346,12 +409,24 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     | 'status'
     | 'ticket_number'
     | 'plate_number'
+    | 'vehicle_type_id'
     | 'entry_shift_id'
     | 'billing_month'
     | 'entry_source'
     | 'vehicle_name'
     | 'flat_rate'
   >;
+
+  interface PreloadedClaimTx {
+    id: string;
+    ticket_number: string;
+    entry_date: string;
+    status: ParkingTransaction['status'];
+    entry_shift_id: number;
+    billing_month: string;
+    plate_number: string | null;
+    vehicle_type_id: number | null;
+  }
 
   const existingTxMap = new Map<string, PreloadedTx>();
   const txOffset = shiftOffset + shiftCheckStmts.length;
@@ -374,6 +449,21 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     }
   }
 
+  const preloadedClaimMap = new Map<string, PreloadedClaimTx>();
+  const offlineClaimOffset = dispenserOffset + dispenserCheckStmts.length;
+  for (let i = 0; i < offlineClaimCheckStmts.length; i++) {
+    const rows = (preloadResults[offlineClaimOffset + i]?.results ?? []) as PreloadedClaimTx[];
+    for (const row of rows) {
+      const key = `${row.ticket_number}|${row.entry_date}`;
+      const existingClaim = preloadedClaimMap.get(key);
+      if (row.status === 'COMPLETED') {
+        preloadedClaimMap.set(key, row);
+      } else if (row.status === 'PARKED' && existingClaim?.status !== 'COMPLETED') {
+        preloadedClaimMap.set(key, row);
+      }
+    }
+  }
+
   const resolveShiftNumericId = (rawShiftId: number | string): number | undefined => {
     if (typeof rawShiftId === 'string') {
       const mapped = clientShiftIdMap.get(rawShiftId);
@@ -391,7 +481,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   };
 
   type WriteStatementMeta = {
-    operation: 'PARKING_ENTRY' | 'PARKING_EXIT' | 'CANCEL' | 'AUDIT_LOG';
+    operation: 'PARKING_ENTRY' | 'PARKING_EXIT' | 'OFFLINE_CLAIM' | 'CANCEL' | 'AUDIT_LOG';
     idempotencyKey: string;
     transactionId: string;
   };
@@ -399,6 +489,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   interface PendingEntryMeta {
     ticket_number: string;
     plate_number: string | null;
+    vehicle_type_id: number | null;
     vehicle_name: string | null;
     flat_rate: number;
     billing_month: string;
@@ -408,6 +499,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const writeStatements: D1PreparedStatement[] = [];
   const writeStatementMeta: WriteStatementMeta[] = [];
   const pendingEntries = new Map<string, PendingEntryMeta>();
+  const pendingDispenserByTicketDate = new Map<string, { id: string; meta: PendingEntryMeta }>();
   const isSupervisorOrAdmin =
     auth.user.role === 'PENGAWAS' || auth.user.role === 'ADMIN';
 
@@ -540,14 +632,22 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         transactionId: payload.id,
       });
 
-      pendingEntries.set(payload.id, {
+      const entryMeta: PendingEntryMeta = {
         ticket_number: ticketNumber,
         plate_number: plate,
+        vehicle_type_id: vehicleTypeId,
         vehicle_name: vehicleName,
         flat_rate: flatRate,
         billing_month: billingMonth,
         entry_shift_id: resolvedShiftId,
-      });
+      };
+      pendingEntries.set(payload.id, entryMeta);
+      if (entrySource === 'DISPENSER') {
+        pendingDispenserByTicketDate.set(`${ticketNumber}|${entryDate}`, {
+          id: payload.id,
+          meta: entryMeta,
+        });
+      }
       syncedKeys.push(rawItem.idempotencyKey);
       continue;
     }
@@ -587,10 +687,78 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const baseRate = existingTx ? existingTx.flat_rate : (pendingEntry?.flat_rate ?? 0);
+      const prevVehicleTypeId: number | null = existingTx
+        ? existingTx.vehicle_type_id
+        : (pendingEntry?.vehicle_type_id ?? null);
+      const prevVehicleName = existingTx
+        ? (existingTx.vehicle_name ?? '-')
+        : (pendingEntry?.vehicle_name ?? '-');
+      const prevFlatRate = existingTx ? existingTx.flat_rate : (pendingEntry?.flat_rate ?? 0);
+      const downgradeReason =
+        typeof payload.downgrade_reason === 'string' ? payload.downgrade_reason.trim() : '';
+
+      let finalVehicleTypeId: number;
+      let finalVehicleName: string;
+      let finalFlatRate: number;
+      let isDowngrade = false;
+      let rateDiff = 0;
+
+      if (prevVehicleTypeId === null) {
+        const targetVehicle =
+          typeof payload.vehicle_type_id === 'number'
+            ? vehicleInfoMap.get(payload.vehicle_type_id)
+            : undefined;
+        if (typeof payload.vehicle_type_id !== 'number' || !targetVehicle) {
+          failed.push({
+            idempotencyKey: rawItem.idempotencyKey,
+            error: 'Jenis kendaraan wajib dipilih untuk karcis dispenser umum.',
+          });
+          continue;
+        }
+        finalVehicleTypeId = payload.vehicle_type_id;
+        finalVehicleName = targetVehicle.name;
+        finalFlatRate = targetVehicle.flat_rate;
+      } else {
+        finalVehicleTypeId = prevVehicleTypeId;
+        finalVehicleName = prevVehicleName;
+        finalFlatRate = prevFlatRate;
+
+        if (
+          payload.vehicle_type_id !== undefined &&
+          payload.vehicle_type_id !== null &&
+          payload.vehicle_type_id !== prevVehicleTypeId
+        ) {
+          const targetVehicle =
+            typeof payload.vehicle_type_id === 'number'
+              ? vehicleInfoMap.get(payload.vehicle_type_id)
+              : undefined;
+          if (typeof payload.vehicle_type_id !== 'number' || !targetVehicle) {
+            failed.push({
+              idempotencyKey: rawItem.idempotencyKey,
+              error: 'Jenis kendaraan tidak ditemukan.',
+            });
+            continue;
+          }
+          if (targetVehicle.flat_rate < prevFlatRate) {
+            if (!downgradeReason) {
+              failed.push({
+                idempotencyKey: rawItem.idempotencyKey,
+                error: 'Alasan penurunan kategori kendaraan wajib diisi.',
+              });
+              continue;
+            }
+            isDowngrade = true;
+            rateDiff = prevFlatRate - targetVehicle.flat_rate;
+          }
+          finalVehicleTypeId = payload.vehicle_type_id;
+          finalVehicleName = targetVehicle.name;
+          finalFlatRate = targetVehicle.flat_rate;
+        }
+      }
+
       const resolvedExitShiftId = resolveShiftNumericId(payload.exit_shift_id) ?? null;
       const isVip = payload.payment_method === 'VIP' ? 1 : 0;
-      const amount = payload.payment_method === 'VIP' ? 0 : baseRate;
+      const amount = payload.payment_method === 'VIP' ? 0 : finalFlatRate;
       const vipReason =
         payload.payment_method === 'VIP' ? (payload.vip_reason?.trim() ?? null) : null;
       const exitTime = payload.exit_time || new Date().toISOString();
@@ -598,7 +766,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       writeStatements.push(
         context.env.DB.prepare(
           `UPDATE parking_transactions
-           SET status = 'COMPLETED',
+           SET vehicle_type_id = ?,
+               status = 'COMPLETED',
                exit_time = ?,
                exit_shift_id = ?,
                payment_method = ?,
@@ -607,6 +776,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
                vip_reason = ?
            WHERE id = ? AND status = 'PARKED'`
         ).bind(
+          finalVehicleTypeId,
           exitTime,
           resolvedExitShiftId,
           payload.payment_method,
@@ -622,19 +792,20 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         transactionId: payload.transaction_id,
       });
 
-      if (payload.payment_method === 'VIP' && vipReason) {
-        const ticketNumber = existingTx?.ticket_number ?? pendingEntry?.ticket_number ?? '-';
-        const plateNumber = existingTx?.plate_number ?? pendingEntry?.plate_number ?? '-';
-        const vehicleName =
-          existingTx?.vehicle_name ?? pendingEntry?.vehicle_name ?? 'Ditentukan di Keluar';
-        const billingMonth =
-          existingTx?.billing_month ?? pendingEntry?.billing_month ?? exitTime.slice(0, 7);
-        const shiftIdForAudit =
-          resolvedExitShiftId ??
-          (typeof existingTx?.entry_shift_id === 'number'
-            ? existingTx.entry_shift_id
-            : pendingEntry?.entry_shift_id ?? null);
+      const ticketNumber = existingTx?.ticket_number ?? pendingEntry?.ticket_number ?? '-';
+      const plateNumber = existingTx?.plate_number ?? pendingEntry?.plate_number ?? '-';
+      const billingMonth =
+        existingTx?.billing_month ?? pendingEntry?.billing_month ?? exitTime.slice(0, 7);
+      const shiftIdForAudit =
+        resolvedExitShiftId ??
+        (typeof existingTx?.entry_shift_id === 'number'
+          ? existingTx.entry_shift_id
+          : pendingEntry?.entry_shift_id ?? null);
 
+      if (payload.payment_method === 'VIP' && vipReason) {
+        const vipReasonNotes = isDowngrade
+          ? `Downgrade ${prevVehicleName} -> ${finalVehicleName} (selisih Rp ${rateDiff}): ${downgradeReason}`
+          : null;
         writeStatements.push(
           context.env.DB.prepare(
             `INSERT OR IGNORE INTO exception_audit_logs (
@@ -642,15 +813,50 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
                normal_rate, action_type, reason_category, reason_notes, shift_id,
                actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
                reviewed_at, review_notes, billing_month, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+             ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
           ).bind(
             crypto.randomUUID(),
             payload.transaction_id,
             ticketNumber,
             plateNumber,
-            vehicleName,
-            baseRate,
+            finalVehicleName,
+            finalFlatRate,
             vipReason,
+            vipReasonNotes,
+            shiftIdForAudit,
+            auth.user.id,
+            auth.user.full_name,
+            isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW',
+            isSupervisorOrAdmin ? auth.user.id : null,
+            isSupervisorOrAdmin ? auth.user.full_name : null,
+            isSupervisorOrAdmin ? exitTime : null,
+            billingMonth,
+            exitTime
+          )
+        );
+        writeStatementMeta.push({
+          operation: 'AUDIT_LOG',
+          idempotencyKey: rawItem.idempotencyKey,
+          transactionId: payload.transaction_id,
+        });
+      } else if (isDowngrade) {
+        writeStatements.push(
+          context.env.DB.prepare(
+            `INSERT OR IGNORE INTO exception_audit_logs (
+               id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+               normal_rate, action_type, reason_category, reason_notes, shift_id,
+               actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+               reviewed_at, review_notes, billing_month, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 'DOWNGRADE', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+          ).bind(
+            crypto.randomUUID(),
+            payload.transaction_id,
+            ticketNumber,
+            plateNumber,
+            `${prevVehicleName} -> ${finalVehicleName}`,
+            rateDiff,
+            'Penurunan Kategori Kendaraan',
+            downgradeReason,
             shiftIdForAudit,
             auth.user.id,
             auth.user.full_name,
@@ -669,6 +875,235 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         });
       }
 
+      syncedKeys.push(rawItem.idempotencyKey);
+      continue;
+    }
+
+    if (rawItem.operation === 'OFFLINE_CLAIM') {
+      const payload = rawItem.payload;
+      if (!UUID_V4_REGEX.test(payload.id)) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'UUID klaim offline tidak valid.',
+        });
+        continue;
+      }
+
+      const ticketNumber =
+        typeof payload.ticket_number === 'string' ? payload.ticket_number.trim() : '';
+      if (!/^[1-9][1-9]\d{4}$/.test(ticketNumber)) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Nomor karcis harus 6 digit angka valid.',
+        });
+        continue;
+      }
+
+      const vehicleInfo =
+        typeof payload.vehicle_type_id === 'number'
+          ? vehicleInfoMap.get(payload.vehicle_type_id)
+          : undefined;
+      if (!vehicleInfo) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Jenis kendaraan tidak ditemukan.',
+        });
+        continue;
+      }
+
+      if (!isValidPaymentMethod(payload.payment_method)) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Metode pembayaran tidak valid.',
+        });
+        continue;
+      }
+
+      const vipReason = typeof payload.vip_reason === 'string' ? payload.vip_reason.trim() : '';
+      if (payload.payment_method === 'VIP' && !vipReason) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Alasan Gratis / VIP wajib diisi.',
+        });
+        continue;
+      }
+
+      const resolvedExitShiftId = resolveShiftNumericId(payload.exit_shift_id);
+      if (resolvedExitShiftId === undefined) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Tidak ada shift yang valid untuk mencatat klaim offline.',
+        });
+        continue;
+      }
+
+      const exitTime =
+        typeof payload.exit_time === 'string' && payload.exit_time.length > 0
+          ? payload.exit_time
+          : new Date().toISOString();
+      const entryTime =
+        typeof payload.entry_time_estimate === 'string' && payload.entry_time_estimate.length > 0
+          ? payload.entry_time_estimate
+          : exitTime;
+      const entryDate = entryTime.slice(0, 10);
+      const billingMonth = exitTime.slice(0, 7);
+      const ticketDateKey = `${ticketNumber}|${entryDate}`;
+
+      const existingById = existingTxMap.get(payload.id);
+      const preloadedClaim = preloadedClaimMap.get(ticketDateKey);
+      const pendingDispenser = pendingDispenserByTicketDate.get(ticketDateKey);
+
+      if (
+        existingById?.status === 'COMPLETED' ||
+        preloadedClaim?.status === 'COMPLETED' ||
+        completedTicketDateSet.has(ticketDateKey)
+      ) {
+        skippedAlreadyCompleted.push(rawItem.idempotencyKey);
+        syncedKeys.push(rawItem.idempotencyKey);
+        continue;
+      }
+
+      const isVip = payload.payment_method === 'VIP' ? 1 : 0;
+      const amount = payload.payment_method === 'VIP' ? 0 : vehicleInfo.flat_rate;
+      const finalVipReason = payload.payment_method === 'VIP' ? vipReason : null;
+
+      let targetTxId = payload.id;
+      let targetPlateNumber = '-';
+      let targetBillingMonth = billingMonth;
+
+      if (preloadedClaim?.status === 'PARKED') {
+        targetTxId = preloadedClaim.id;
+        targetPlateNumber = preloadedClaim.plate_number ?? '-';
+        targetBillingMonth = preloadedClaim.billing_month || billingMonth;
+
+        writeStatements.push(
+          context.env.DB.prepare(
+            `UPDATE parking_transactions
+             SET vehicle_type_id = ?,
+                 status = 'COMPLETED',
+                 exit_time = ?,
+                 exit_shift_id = ?,
+                 payment_method = ?,
+                 amount = ?,
+                 is_vip = ?,
+                 vip_reason = ?
+             WHERE id = ? AND status = 'PARKED'`
+          ).bind(
+            payload.vehicle_type_id,
+            exitTime,
+            resolvedExitShiftId,
+            payload.payment_method,
+            amount,
+            isVip,
+            finalVipReason,
+            preloadedClaim.id
+          )
+        );
+        writeStatementMeta.push({
+          operation: 'OFFLINE_CLAIM',
+          idempotencyKey: rawItem.idempotencyKey,
+          transactionId: preloadedClaim.id,
+        });
+      } else if (pendingDispenser) {
+        targetTxId = pendingDispenser.id;
+        targetPlateNumber = pendingDispenser.meta.plate_number ?? '-';
+        targetBillingMonth = pendingDispenser.meta.billing_month || billingMonth;
+
+        writeStatements.push(
+          context.env.DB.prepare(
+            `UPDATE parking_transactions
+             SET vehicle_type_id = ?,
+                 status = 'COMPLETED',
+                 exit_time = ?,
+                 exit_shift_id = ?,
+                 payment_method = ?,
+                 amount = ?,
+                 is_vip = ?,
+                 vip_reason = ?
+             WHERE id = ? AND status = 'PARKED'`
+          ).bind(
+            payload.vehicle_type_id,
+            exitTime,
+            resolvedExitShiftId,
+            payload.payment_method,
+            amount,
+            isVip,
+            finalVipReason,
+            pendingDispenser.id
+          )
+        );
+        writeStatementMeta.push({
+          operation: 'OFFLINE_CLAIM',
+          idempotencyKey: rawItem.idempotencyKey,
+          transactionId: pendingDispenser.id,
+        });
+      } else {
+        writeStatements.push(
+          context.env.DB.prepare(
+            `INSERT OR IGNORE INTO parking_transactions (
+               id, ticket_number, plate_number, vehicle_type_id, entry_source,
+               entry_time, exit_time, entry_shift_id, exit_shift_id,
+               status, payment_method, amount, is_vip, vip_reason, billing_month, created_at
+             ) VALUES (?, ?, NULL, ?, 'DISPENSER', ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            payload.id,
+            ticketNumber,
+            payload.vehicle_type_id,
+            entryTime,
+            exitTime,
+            resolvedExitShiftId,
+            resolvedExitShiftId,
+            payload.payment_method,
+            amount,
+            isVip,
+            finalVipReason,
+            billingMonth,
+            exitTime
+          )
+        );
+        writeStatementMeta.push({
+          operation: 'OFFLINE_CLAIM',
+          idempotencyKey: rawItem.idempotencyKey,
+          transactionId: payload.id,
+        });
+      }
+
+      if (payload.payment_method === 'VIP' && vipReason) {
+        writeStatements.push(
+          context.env.DB.prepare(
+            `INSERT OR IGNORE INTO exception_audit_logs (
+               id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+               normal_rate, action_type, reason_category, reason_notes, shift_id,
+               actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+               reviewed_at, review_notes, billing_month, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+          ).bind(
+            crypto.randomUUID(),
+            targetTxId,
+            ticketNumber,
+            targetPlateNumber,
+            vehicleInfo.name,
+            vehicleInfo.flat_rate,
+            vipReason,
+            resolvedExitShiftId,
+            auth.user.id,
+            auth.user.full_name,
+            isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW',
+            isSupervisorOrAdmin ? auth.user.id : null,
+            isSupervisorOrAdmin ? auth.user.full_name : null,
+            isSupervisorOrAdmin ? exitTime : null,
+            targetBillingMonth,
+            exitTime
+          )
+        );
+        writeStatementMeta.push({
+          operation: 'AUDIT_LOG',
+          idempotencyKey: rawItem.idempotencyKey,
+          transactionId: targetTxId,
+        });
+      }
+
+      completedTicketDateSet.add(ticketDateKey);
       syncedKeys.push(rawItem.idempotencyKey);
       continue;
     }
@@ -798,7 +1233,10 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
 
     for (let i = 0; i < batchResults.length; i++) {
       const meta = metaChunk[i];
-      if (!meta || meta.operation !== 'PARKING_EXIT') {
+      if (
+        !meta ||
+        (meta.operation !== 'PARKING_EXIT' && meta.operation !== 'OFFLINE_CLAIM')
+      ) {
         continue;
       }
       const changes = batchResults[i]?.meta?.changes ?? 0;
