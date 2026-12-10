@@ -145,6 +145,8 @@ export interface ParkingExitPayload {
   transaction_id: string;
   payment_method: PaymentMethod;
   vip_reason?: string;
+  vehicle_type_id?: number;
+  downgrade_reason?: string;
 }
 
 export interface ReprintParkingPayload {
@@ -167,7 +169,12 @@ export interface ThermalPrinterConfig {
   footerMessage: string;
 }
 
-export type SyncOperationType = 'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT' | 'CANCEL';
+export type SyncOperationType =
+  | 'SHIFT_OPEN'
+  | 'PARKING_ENTRY'
+  | 'PARKING_EXIT'
+  | 'CANCEL'
+  | 'OFFLINE_CLAIM';
 
 export interface ShiftOpenSyncPayload {
   client_shift_id: string;
@@ -192,6 +199,60 @@ export interface ParkingExitSyncPayload {
   exit_shift_id: ShiftId;
   payment_method: PaymentMethod;
   vip_reason?: string;
+  vehicle_type_id?: number;
+  downgrade_reason?: string;
+}
+
+export interface OfflineClaimPayload {
+  id: string;
+  ticket_number: string;
+  vehicle_type_id: number;
+  payment_method: PaymentMethod;
+  vip_reason?: string;
+  exit_shift_id: ShiftId;
+  entry_time_estimate?: string;
+}
+
+export interface OfflineClaimSyncPayload {
+  id: string;
+  ticket_number: string;
+  vehicle_type_id: number;
+  payment_method: PaymentMethod;
+  vip_reason?: string;
+  exit_shift_id: ShiftId;
+  entry_time_estimate?: string;
+  exit_time: string;
+}
+
+export interface LostTicketPayload {
+  id: string;
+  plate_number: string;
+  owner_note: string;
+  vehicle_type_id: number;
+  payment_method: 'CASH' | 'QRIS';
+  apply_fine: boolean;
+  exit_shift_id: ShiftId;
+  device_prefix?: string;
+}
+
+export interface LostTicketResponse {
+  transaction: ParkingTransaction;
+  audit_log: ExceptionAuditLogItem;
+  activeShift: ShiftRecord | null;
+  base_rate: number;
+  fine_amount: number;
+  matched_dispenser_ticket: boolean;
+}
+
+export interface BulkCancelDispenserPayload {
+  transaction_ids: string[];
+  reason_notes: string;
+}
+
+export interface BulkCancelDispenserResponse {
+  cancelled_count: number;
+  cancelled_ids: string[];
+  skipped_ids: string[];
 }
 
 export type ExceptionActionType = 'CANCELLED' | 'VIP' | 'LOST_TICKET' | 'DOWNGRADE';
@@ -250,6 +311,10 @@ export interface ExceptionAuditSummary {
   vip_count: number;
   vip_amount: number;
   pending_review_count: number;
+  lost_ticket_count?: number;
+  lost_ticket_amount?: number;
+  downgrade_count?: number;
+  downgrade_amount?: number;
 }
 
 export interface ExceptionAuditListResponse {
@@ -292,6 +357,13 @@ export type SyncQueueItem =
       idempotencyKey: string;
       operation: 'CANCEL';
       payload: ParkingCancelSyncPayload;
+      createdAt: string;
+    }
+  | {
+      localId?: number;
+      idempotencyKey: string;
+      operation: 'OFFLINE_CLAIM';
+      payload: OfflineClaimSyncPayload;
       createdAt: string;
     };
 

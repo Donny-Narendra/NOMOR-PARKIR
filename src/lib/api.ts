@@ -1,6 +1,8 @@
 import type {
   ApiErrorResponse,
   AppSettingsResponse,
+  BulkCancelDispenserPayload,
+  BulkCancelDispenserResponse,
   CancelParkingPayload,
   CloseShiftPayload,
   CreateUserPayload,
@@ -12,6 +14,9 @@ import type {
   ExceptionReviewStatus,
   ExportMonthResponse,
   LoginPayload,
+  LostTicketPayload,
+  LostTicketResponse,
+  OfflineClaimPayload,
   OpenShiftPayload,
   ParkingEntryPayload,
   ParkingExitPayload,
@@ -210,6 +215,28 @@ export const api = {
       ),
     reprint: (payload: ReprintParkingPayload): Promise<ReprintParkingResponse> =>
       requestJson<ReprintParkingResponse>('/api/parking/reprint', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    exitOfflineClaim: (
+      payload: OfflineClaimPayload
+    ): Promise<{ transaction: ParkingTransaction; activeShift: ShiftRecord | null }> =>
+      requestJson<{ transaction: ParkingTransaction; activeShift: ShiftRecord | null }>(
+        '/api/parking/exit-offline-claim',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    lostTicket: (payload: LostTicketPayload): Promise<LostTicketResponse> =>
+      requestJson<LostTicketResponse>('/api/parking/lost-ticket', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    bulkCancelDispenser: (
+      payload: BulkCancelDispenserPayload
+    ): Promise<BulkCancelDispenserResponse> =>
+      requestJson<BulkCancelDispenserResponse>('/api/parking/bulk-cancel-dispenser', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

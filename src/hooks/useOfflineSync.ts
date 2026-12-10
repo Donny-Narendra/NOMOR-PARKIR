@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NetworkStatus } from '../components/NetworkStatusBadge';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError, SESSION_REPLACED_CODE } from '../lib/api';
-import type { ShiftRecord } from '../types/domain';
+import type { ShiftRecord, SyncOperationType } from '../types/domain';
 
 export const SYNC_RETRY_DELAYS_MS: readonly number[] = [
   5_000,
@@ -45,10 +45,11 @@ export interface UseOfflineSyncResult {
   refreshQueueCount: () => Promise<void>;
 }
 
-const OP_PRIORITY: Record<'SHIFT_OPEN' | 'PARKING_ENTRY' | 'PARKING_EXIT' | 'CANCEL', number> = {
+const OP_PRIORITY: Record<SyncOperationType, number> = {
   SHIFT_OPEN: 0,
   PARKING_ENTRY: 1,
   PARKING_EXIT: 2,
+  OFFLINE_CLAIM: 2,
   CANCEL: 3,
 };
 
