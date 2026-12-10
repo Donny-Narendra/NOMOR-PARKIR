@@ -140,10 +140,12 @@ export const api = {
     list: (params?: {
       date?: string;
       status?: string;
+      active_only?: boolean;
     }): Promise<{ activeShift: ShiftRecord | null; shifts: ShiftRecord[] }> => {
       const search = new URLSearchParams();
       if (params?.date) search.set('date', params.date);
       if (params?.status) search.set('status', params.status);
+      if (params?.active_only) search.set('active_only', '1');
       const qs = search.toString();
       return requestJson<{ activeShift: ShiftRecord | null; shifts: ShiftRecord[] }>(
         `/api/shifts${qs ? `?${qs}` : ''}`,

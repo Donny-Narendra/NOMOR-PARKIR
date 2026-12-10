@@ -85,7 +85,7 @@ const AuthenticatedWorkspace: React.FC = () => {
     }
 
     try {
-      const data = await api.shifts.list();
+      const data = await api.shifts.list({ active_only: true });
       setActiveShift(data.activeShift);
       if (data.activeShift) {
         await offlineDb.local_active_shift.put({ key: 'current', shift: data.activeShift });
