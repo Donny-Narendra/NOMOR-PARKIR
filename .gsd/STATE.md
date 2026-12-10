@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-10T16:10:00+07:00
+updated: 2026-12-10T16:35:00+07:00
 ---
 
 # Project State
@@ -7,18 +7,18 @@ updated: 2026-12-10T16:10:00+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 14 - Hybrid Entry System: Mode Push Button Dispenser (Opsi A & B), QR Code 6 Digit, & Kiosk Safeguards
-**Status:** Verified (5/5 plans executed, 15/15 tasks committed, 25/25 must-haves verified)
-**Plan:** 14.1 – 14.5 completed (`.gsd/phases/14/14-1-SUMMARY.md` – `14-5-SUMMARY.md`, `.gsd/phases/14/VERIFICATION.md`)
+**Phase:** 15 - Hybrid Exit Workspace: Scan QR, Penentuan Kategori, Klaim Dispenser Offline, Karcis Hilang, & Akselerasi Kasir
+**Status:** Planned (4 plans across 3 waves ready to execute)
+**Plan:** 15.1 – 15.4 authored (`.gsd/phases/15/15-1-PLAN.md` – `15-4-PLAN.md`)
 
 ## Last Action
 
-Phase 14 selesai dieksekusi lintas 4 wave (5 plans, 15 tasks) dan terverifikasi independen via `gsd-verifier` (25/25 must-haves PASS): migrasi D1 `0008_hybrid_dispenser_support.sql` diterapkan lokal, API masuk hybrid + `skipped_already_claimed` + `GET/PUT /api/master/settings`, cetak karcis hybrid dengan ESC/POS QR `GS ( k` & SVG offline lokal, Tab Pengaturan *"Mode Dispenser & Perangkat"* (`localStorage`, Panel Uji Tombol Keyboard/Gamepad API, Paper Roll Counter), serta layar penuh Kiosk Dispenser (`/dispenser`) dengan Auto-Open Shift `Rp 0`, Release-Required Lock, Cooldown anti-spam, Audio Feedback, Screen Wake Lock, dan 0 API polling.
+Menambahkan Phase 15 ke `.gsd/ROADMAP.md` dan menyusun 4 file rencana eksekusi (`15-1-PLAN.md` sampai `15-4-PLAN.md`) lintas 3 wave untuk menyempurnakan Workspace Pos Parkir (Panel Keluar) & Log Audit (Scan QR, kategori Opsi A `1`–`4`, anti-downgrade, pecahan uang cepat + kembalian, QRIS kontras tinggi, klaim dispenser offline, karcis hilang + denda, bulk cancel iseng, dan pengaturan denda di Master Tarif).
 
 ## Next Steps
 
-1. Opsional: jalankan uji browser interaktif langsung pada layar Kiosk Dispenser (`/dispenser`) dengan menahan tombol `Enter` selama 3 detik dan memantau Network tab 60 detik saat layar diam.
-2. Milestone v1.0 (Phase 1–14) selesai dan siap untuk fase lanjutan (misal alur Pos Keluar khusus Karcis Dispenser Opsi A / Karcis Hilang / Downgrade) melalui `/add-phase`.
+1. Eksekusi Phase 15 secara bertahap per wave (`/execute 15`) dimulai dari Wave 1 (`15-1-PLAN.md`), lanjut paralel Wave 2 (`15-2-PLAN.md` & `15-3-PLAN.md`), lalu Wave 3 (`15-4-PLAN.md`).
+2. Jalankan `/verify 15` untuk verifikasi empiris D1 lokal (`wrangler`), build TypeScript ketat, dan uji visual responsif (`390px`/`768px`/`1440px`) dengan 0 API polling.
 
 ## Active Decisions
 

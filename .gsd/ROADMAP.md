@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 14 Complete
+> **Current Phase**: Phase 15 (Planned — Ready to Execute)
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -20,6 +20,7 @@
 - [x] **Peringatan Kendaraan Menginap (PARKED > 24 Jam)**: Deteksi durasi parkir lintas hari 100% di sisi browser (zero extra D1 cost, tanpa migrasi SQL, tanpa API polling — UI timer lokal 60 detik), filter pill `Menginap >24 Jam`, badge peringatan Amber di Desktop & Mobile (`390px`), banner info di panel pembayaran keluar, serta indikator ringkas untuk Pengawas/Admin di Manajemen Shift dengan tautan cepat `?filter=overnight`.
 - [x] **Ringkasan Tutup Shift 1-Klik ke WhatsApp**: Tombol **Rekap WA** (`https://wa.me/?text=...`, tanpa API pihak ketiga, zero extra D1 cost, tanpa migrasi SQL) dan **Salin Teks** pada halaman Manajemen Shift khusus `PENGAWAS` & `ADMIN` untuk shift berstatus `VERIFIED` (serta tombol cepat tepat setelah klik **Verifikasi Shift**), lengkap dengan format Rupiah, selisih kas (`COCOK`/`KURANG`/`LEBIH`), total pendapatan (`Tunai Sistem + QRIS`), audit VIP & Pembatalan, dan responsif di Desktop hingga Mobile Android (`390px`).
 - [x] **Hybrid Entry System (Push Button Dispenser Opsi A & B, QR Code 6 Digit, & Kiosk Safeguards)**: Penggabungan mode **"Karcis dari Petugas"** dan **"Mode Dispenser Mandiri (Push Button)"** dalam satu aplikasi dengan migrasi D1 (`0008_hybrid_dispenser_support.sql`), API masuk & sync hybrid idempoten (`skipped_already_claimed`), pengaturan global denda karcis hilang (`app_settings`), QR Code 6 digit native ESC/POS (`GS ( k`) & offline SVG Browser Print, Tab Pengaturan *"Mode Dispenser & Perangkat"* (`localStorage`, Panel Uji Tombol Keyboard/Gamepad API, Paper Roll Counter), serta layar penuh Kiosk Dispenser (`/dispenser`) dengan Auto-Open Shift `Rp 0`, Release-Required Lock, Cooldown anti-spam, Audio Feedback, Screen Wake Lock, dan 0 API polling.
+- [ ] **Hybrid Exit Workspace (Scan QR, Penentuan Kategori, Klaim Dispenser Offline, Karcis Hilang, & Akselerasi Kasir)**: Penyempurnaan Panel Keluar Pos Parkir dan Log Audit agar mendukung karcis Petugas maupun Dispenser Opsi A/B secara cepat dan aman, lengkap dengan scan QR (USB Scanner & kamera `BarcodeDetector` + fallback `jsqr`), penentuan kategori `1`–`4` & anti-downgrade (`DOWNGRADE` audit), tombol pecahan uang cepat + hitung kembalian, kartu QRIS kontras tinggi, klaim darurat dispenser offline (`exit-offline-claim` + sync `OFFLINE_CLAIM`), penanganan karcis hilang + denda (`lost-ticket` + `LOST_TICKET` audit), pembersihan massal karcis dispenser iseng (`bulk-cancel-dispenser`), pengaturan denda di Master Tarif, serta indikator pasif dispenser (zero polling).
 
 ## Phases
 
@@ -166,3 +167,22 @@
 - Uji migrasi & API di D1 lokal (`wrangler`): `POST /api/parking/entry` dengan `entry_source: 'DISPENSER'` (`plate_number: null`, `vehicle_type_id: null`) sukses tersimpan 6 digit murni; `entry_source: 'STAFF'` tanpa plat nomor tetap ditolak `400 Bad Request`
 - Unit test `npm run test:printer` memverifikasi byte ESC/POS QR Code (`0x1D, 0x28, 0x6B`) untuk 6 digit serta format khusus `DISPENSER` Opsi A/B vs `STAFF`
 - Uji Kiosk Dispenser di browser: tahan tombol `Enter` 3 detik -> hanya 1 karcis tercetak, cooldown aktif, penghitung kertas berkurang 1, dan 0 request API polling saat layar diam 60 detik
+
+### Phase 15: Hybrid Exit Workspace: Scan QR, Penentuan Kategori, Klaim Dispenser Offline, Karcis Hilang, & Akselerasi Kasir
+**Status**: 📋 Planned (4 plans across 3 waves)
+**Depends on**: Phase 14
+**Objective**: Menyempurnakan **Workspace Pos Parkir (Panel Keluar)** dan **Log Audit** agar petugas dapat memproses **"Karcis dari Petugas"** maupun **"Karcis dari Dispenser"** secara cepat dan aman, lengkap dengan scan QR (USB Scanner & kamera), penentuan kategori Opsi A (`1`–`4`) & anti-downgrade, tombol pecahan uang cepat + kembalian, tampilan QRIS kontras tinggi, klaim darurat dispenser offline, penanganan karcis hilang + denda, pembersihan massal karcis dispenser iseng, serta integrasi pengaturan denda & filter/badge Log Audit — tanpa API polling dan tetap 100% keyboard-first serta responsif (`390px`/`768px`/`1440px`).
+**Deliverables**:
+- Pembaruan `POST /api/parking/exit` & `POST /api/sync/batch` (penentuan `vehicle_type_id` untuk Dispenser Opsi A, upgrade tarif langsung, pengaman Anti-Downgrade wajib `downgrade_reason` + audit `DOWNGRADE`, serta dukungan aksi offline `OFFLINE_CLAIM` idempoten)
+- Endpoint baru `POST /api/parking/exit-offline-claim`, `POST /api/parking/lost-ticket` (verifikasi STNK, tutup 1 karcis dispenser `PARKED` tertua hari ini atau insert baru + denda dari `app_settings` + audit atomik `LOST_TICKET`), `POST /api/parking/bulk-cancel-dispenser` (khusus `PENGAWAS` & `ADMIN`), dan perluasan ringkasan `GET /api/audit/exceptions`
+- Kartu pengaturan **"Tarif Denda Karcis Hilang (Rp)"** di `VehicleRatesTab.tsx` (`ADMIN`), badge & filter **`KARCIS HILANG`** (Amber) & **`TURUN KATEGORI`** (Oranye) di `ExceptionAuditTab.tsx` + Export Excel `.xlsx`, serta komponen modal `QrScannerModal.tsx` (`BarcodeDetector` + fallback lokal `jsqr`) & `LostTicketModal.tsx`
+- Upgrade `PosWorkspacePage.tsx` & `OfflineClaimModal.tsx`: deteksi cepat USB QR Scanner di `F2` + tombol kamera **Scan QR**, badge `Petugas`/`Dispenser` + filter pill `Dispenser ({count})` + multi-select **"Bersihkan Karcis Iseng"**, panel pembayaran (grid `1`–`4` Opsi A, tombol **"Ubah Jenis"** + alasan downgrade, tombol pecahan uang cepat + kembalian `text-2xl`, kartu QRIS kontras tinggi), banner **Klaim Karcis Dispenser Offline**, tombol Amber **Karcis Hilang**, serta indikator pasif aktivitas dispenser hari ini (zero polling)
+**Plans**:
+- `15-1-PLAN.md` (Wave 1): Tipe Domain Hybrid Exit, Client API & Pembaruan Backend `exit` + `sync/batch` (Opsi A, Anti-Downgrade, `OFFLINE_CLAIM`)
+- `15-2-PLAN.md` (Wave 2): Backend API Klaim Offline Dispenser, Karcis Hilang + Denda, Bulk Cancel Iseng & Ringkasan Audit
+- `15-3-PLAN.md` (Wave 2): Kartu Denda di Master Tarif, Filter/Badge Log Audit (`LOST_TICKET` & `DOWNGRADE`), Modal Scan QR & Modal Karcis Hilang
+- `15-4-PLAN.md` (Wave 3): Upgrade Workspace Pos Keluar Hybrid (`PosWorkspacePage.tsx`, `OfflineClaimModal.tsx` & `App.tsx`)
+**Verification**:
+- `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` lulus tanpa error (0 tipe `any`)
+- Uji empiris D1 lokal (`wrangler`): Dispenser Opsi A (`vehicle_type_id: null`) keluar dengan `vehicle_type_id: 2` -> `COMPLETED`, `amount = 5000`, akurat di Dashboard; Anti-Downgrade tanpa alasan -> `400`, dengan alasan -> `200` + masuk `exception_audit_logs` (`DOWNGRADE`); `exit-offline-claim` `110088` -> `200` lalu sync `ENTRY` `110088` -> `skipped_already_claimed`; `lost-ticket` -> tutup 1 karcis dispenser `PARKED` tertua hari itu + tarif + denda + audit `LOST_TICKET`
+- Uji visual Desktop (`1440px`), Tablet (`768px`), & Mobile Android (`390px`): bebas *horizontal overflow* dan 0 request API saat diam 60 detik
