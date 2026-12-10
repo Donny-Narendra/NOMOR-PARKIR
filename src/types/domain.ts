@@ -84,15 +84,38 @@ export interface CloseShiftPayload {
 
 export type ParkingStatus = 'PARKED' | 'COMPLETED' | 'CANCELLED';
 export type PaymentMethod = 'CASH' | 'QRIS' | 'VIP';
+export type EntrySource = 'STAFF' | 'DISPENSER';
+export type DeviceOperationalMode = 'STAFF' | 'DISPENSER';
+export type DispenserLaneMode = 'OPTION_A_GENERAL' | 'OPTION_B_LOCKED';
+
+export interface DispenserDeviceConfig {
+  deviceMode: DeviceOperationalMode;
+  laneMode: DispenserLaneMode;
+  lockedVehicleTypeId: number | null;
+  cooldownSeconds: number;
+  audioEnabled: boolean;
+  darkIdleMode: boolean;
+  paperRollCapacity: number;
+  paperRollUsed: number;
+}
+
+export interface AppSettingsResponse {
+  lost_ticket_fine: number;
+}
+
+export interface UpdateAppSettingsPayload {
+  lost_ticket_fine: number;
+}
 
 export interface ParkingTransaction {
   id: string;
   ticket_number: string;
-  plate_number: string;
-  vehicle_type_id: number;
-  vehicle_name: string;
+  plate_number: string | null;
+  vehicle_type_id: number | null;
+  vehicle_name: string | null;
   flat_rate: number;
-  shortcut_key: string;
+  shortcut_key: string | null;
+  entry_source?: EntrySource;
   entry_time: string;
   exit_time: string | null;
   entry_shift_id: ShiftId;
@@ -112,8 +135,9 @@ export interface ParkingTransaction {
 
 export interface ParkingEntryPayload {
   id?: string;
-  plate_number: string;
-  vehicle_type_id: number;
+  entry_source?: EntrySource;
+  plate_number?: string | null;
+  vehicle_type_id?: number | null;
   device_prefix?: string;
 }
 
@@ -154,8 +178,9 @@ export interface ShiftOpenSyncPayload {
 export interface ParkingEntrySyncPayload {
   id: string;
   ticket_number: string;
-  plate_number: string;
-  vehicle_type_id: number;
+  entry_source?: EntrySource;
+  plate_number: string | null;
+  vehicle_type_id: number | null;
   entry_time: string;
   entry_shift_id: ShiftId;
   billing_month: string;
@@ -169,7 +194,7 @@ export interface ParkingExitSyncPayload {
   vip_reason?: string;
 }
 
-export type ExceptionActionType = 'CANCELLED' | 'VIP';
+export type ExceptionActionType = 'CANCELLED' | 'VIP' | 'LOST_TICKET' | 'DOWNGRADE';
 export type ExceptionReviewStatus = 'PENDING_REVIEW' | 'APPROVED' | 'FLAGGED';
 export type CancelReasonCategory =
   | 'Salah Input Plat'
@@ -282,6 +307,7 @@ export interface SyncBatchFailedItem {
 export interface SyncBatchResponse {
   syncedKeys: string[];
   skipped_already_completed?: string[];
+  skipped_already_claimed?: string[];
   failed: SyncBatchFailedItem[];
   activeShift: ShiftRecord | null;
 }
@@ -391,8 +417,8 @@ export interface ExportMonthSummaryItem {
 
 export interface ExportMonthTransactionRow {
   ticket_number: string;
-  plate_number: string;
-  vehicle_name: string;
+  plate_number: string | null;
+  vehicle_name: string | null;
   entry_time: string;
   exit_time: string | null;
   status: ParkingStatus;

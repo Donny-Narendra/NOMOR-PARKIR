@@ -1,5 +1,6 @@
 import type {
   ApiErrorResponse,
+  AppSettingsResponse,
   CancelParkingPayload,
   CloseShiftPayload,
   CreateUserPayload,
@@ -28,6 +29,7 @@ import type {
   StorageStatusResponse,
   SyncBatchPayload,
   SyncBatchResponse,
+  UpdateAppSettingsPayload,
   UpdateUserPayload,
   UpdateVehiclePayload,
   UserPublic,
@@ -118,6 +120,15 @@ export const api = {
       }),
     update: (id: number, payload: UpdateVehiclePayload): Promise<{ vehicle: VehicleType }> =>
       requestJson<{ vehicle: VehicleType }>(`/api/master/vehicles/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+  },
+  settings: {
+    get: (): Promise<AppSettingsResponse> =>
+      requestJson<AppSettingsResponse>('/api/master/settings', { method: 'GET' }),
+    update: (payload: UpdateAppSettingsPayload): Promise<AppSettingsResponse> =>
+      requestJson<AppSettingsResponse>('/api/master/settings', {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
