@@ -129,7 +129,11 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
       COALESCE(SUM(CASE WHEN action_type = 'CANCELLED' THEN normal_rate ELSE 0 END), 0) AS cancelled_amount,
       COALESCE(SUM(CASE WHEN action_type = 'VIP' THEN 1 ELSE 0 END), 0) AS vip_count,
       COALESCE(SUM(CASE WHEN action_type = 'VIP' THEN normal_rate ELSE 0 END), 0) AS vip_amount,
-      COALESCE(SUM(CASE WHEN review_status = 'PENDING_REVIEW' THEN 1 ELSE 0 END), 0) AS pending_review_count
+      COALESCE(SUM(CASE WHEN review_status = 'PENDING_REVIEW' THEN 1 ELSE 0 END), 0) AS pending_review_count,
+      COALESCE(SUM(CASE WHEN action_type = 'LOST_TICKET' THEN 1 ELSE 0 END), 0) AS lost_ticket_count,
+      COALESCE(SUM(CASE WHEN action_type = 'LOST_TICKET' THEN normal_rate ELSE 0 END), 0) AS lost_ticket_amount,
+      COALESCE(SUM(CASE WHEN action_type = 'DOWNGRADE' THEN 1 ELSE 0 END), 0) AS downgrade_count,
+      COALESCE(SUM(CASE WHEN action_type = 'DOWNGRADE' THEN normal_rate ELSE 0 END), 0) AS downgrade_amount
     FROM exception_audit_logs
     WHERE ${summaryClauses.join(' AND ')}
   `;
@@ -148,6 +152,10 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
     vip_count: 0,
     vip_amount: 0,
     pending_review_count: 0,
+    lost_ticket_count: 0,
+    lost_ticket_amount: 0,
+    downgrade_count: 0,
+    downgrade_amount: 0,
   }) as ExceptionAuditSummary;
 
   return jsonResponse(
@@ -162,6 +170,10 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
         vip_count: Number(summaryRow.vip_count ?? 0),
         vip_amount: Number(summaryRow.vip_amount ?? 0),
         pending_review_count: Number(summaryRow.pending_review_count ?? 0),
+        lost_ticket_count: Number(summaryRow.lost_ticket_count ?? 0),
+        lost_ticket_amount: Number(summaryRow.lost_ticket_amount ?? 0),
+        downgrade_count: Number(summaryRow.downgrade_count ?? 0),
+        downgrade_amount: Number(summaryRow.downgrade_amount ?? 0),
       },
     },
     200
