@@ -12,6 +12,7 @@ import {
   Search,
   ShieldAlert,
   Ticket,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -104,10 +105,11 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   onActiveShiftChange,
   onGoToShifts,
 }) => {
-  void userRole; // Digunakan pada Task 2 untuk filter & aksi pengawas
+  const canBulkCancelDispenser = userRole === 'PENGAWAS' || userRole === 'ADMIN';
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const paymentPanelFocusRef = useRef<HTMLDivElement | null>(null);
+  const prevInitialParkedFilterRef = useRef<'all' | 'overnight'>(initialParkedFilter);
   const prevLastSyncAtRef = useRef<number>(lastSyncAt);
   const reprintTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -130,7 +132,14 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [mobileTab, setMobileTab] = useState<'entry' | 'exit'>(() =>
     initialParkedFilter === 'overnight' ? 'exit' : 'entry'
   );
-  const [parkedFilter, setParkedFilter] = useState<'all' | 'overnight'>(initialParkedFilter);
+  const [parkedFilter, setParkedFilter] = useState<'all' | 'overnight' | 'dispenser'>(
+    initialParkedFilter
+  );
+  const [selectedDispenserIds, setSelectedDispenserIds] = useState<string[]>([]);
+  const [isBulkCancelModalOpen, setIsBulkCancelModalOpen] = useState<boolean>(false);
+  const [bulkCancelReason, setBulkCancelReason] = useState<string>('Pencetan iseng dispenser');
+  const [bulkCancelError, setBulkCancelError] = useState<string | null>(null);
+  const [isSubmittingBulkCancel, setIsSubmittingBulkCancel] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isMobilePaymentOpen, setIsMobilePaymentOpen] = useState<boolean>(false);
 
@@ -259,9 +268,13 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   }, []);
 
   useEffect(() => {
-    setParkedFilter(initialParkedFilter);
-    if (initialParkedFilter === 'overnight') {
-      setMobileTab('exit');
+    if (prevInitialParkedFilterRef.current !== initialParkedFilter) {
+      prevInitialParkedFilterRef.current = initialParkedFilter;
+      setParkedFilter(initialParkedFilter);
+      setSelectedDispenserIds([]);
+      if (initialParkedFilter === 'overnight') {
+        setMobileTab('exit');
+      }
     }
   }, [initialParkedFilter]);
 
@@ -284,6 +297,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const overnightCount = useMemo(() => {
     return parkedList.filter((tx) => isOvernightParked(tx.entry_time, nowMs)).length;
   }, [parkedList, nowMs]);
+
+  const dispenserCount = useMemo(() => {
+    return parkedList.filter((tx) => tx.entry_source === 'DISPENSER').length;
+  }, [parkedList]);
 
   const latestDispenserPrintToday = useMemo(() => {
     const todayKey = formatLocalDateKey(new Date(nowMs));
@@ -317,6 +334,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       if (parkedFilter === 'overnight' && !isOvernightParked(tx.entry_time, nowMs)) {
         return false;
       }
+      if (parkedFilter === 'dispenser' && tx.entry_source !== 'DISPENSER') {
+        return false;
+      }
       if (!q) return true;
       return (
         tx.ticket_number.toUpperCase().includes(q) ||
@@ -332,15 +352,67 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     return filtered;
   }, [parkedList, searchQuery, parkedFilter, nowMs]);
 
-  const handleSelectParkedFilter = (nextFilter: 'all' | 'overnight'): void => {
+  const showBulkDispenserSelection =
+    canBulkCancelDispenser &&
+    (parkedFilter === 'dispenser' || parkedFilter === 'overnight');
+
+  const visibleDispenserIds = useMemo(() => {
+    return filteredParkedList
+      .filter((tx) => tx.entry_source === 'DISPENSER')
+      .map((tx) => tx.id);
+  }, [filteredParkedList]);
+
+  const activeSelectedDispenserIds = useMemo(() => {
+    if (!showBulkDispenserSelection) {
+      return [];
+    }
+    const visibleSet = new Set(visibleDispenserIds);
+    return selectedDispenserIds.filter((id) => visibleSet.has(id));
+  }, [selectedDispenserIds, showBulkDispenserSelection, visibleDispenserIds]);
+
+  const allVisibleDispenserSelected =
+    visibleDispenserIds.length > 0 &&
+    visibleDispenserIds.every((id) => activeSelectedDispenserIds.includes(id));
+
+  const handleSelectParkedFilter = (
+    nextFilter: 'all' | 'overnight' | 'dispenser'
+  ): void => {
     setParkedFilter(nextFilter);
-    onParkedFilterChange?.(nextFilter);
+    setSelectedDispenserIds([]);
+    const urlFilter: 'all' | 'overnight' = nextFilter === 'overnight' ? 'overnight' : 'all';
+    prevInitialParkedFilterRef.current = urlFilter;
+    onParkedFilterChange?.(urlFilter);
+  };
+
+  const handleToggleDispenserSelection = (tx: ParkingTransaction): void => {
+    if (!showBulkDispenserSelection || tx.entry_source !== 'DISPENSER') {
+      return;
+    }
+    setSelectedDispenserIds((prev) =>
+      prev.includes(tx.id) ? prev.filter((id) => id !== tx.id) : [...prev, tx.id]
+    );
+  };
+
+  const handleToggleSelectAllDispenser = (): void => {
+    if (!showBulkDispenserSelection || visibleDispenserIds.length === 0) {
+      return;
+    }
+    if (allVisibleDispenserSelected) {
+      setSelectedDispenserIds([]);
+    } else {
+      setSelectedDispenserIds(visibleDispenserIds.slice(0, 50));
+    }
   };
 
   // Global keyboard shortcuts: [1-4] vehicle selection, [F2] focus exit search
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
-      if (cancellingTx !== null || isQrScannerOpen || isLostTicketOpen) {
+      if (
+        cancellingTx !== null ||
+        isQrScannerOpen ||
+        isLostTicketOpen ||
+        isBulkCancelModalOpen
+      ) {
         return;
       }
       if (e.key === 'F2') {
@@ -369,7 +441,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [vehicles, cancellingTx, isQrScannerOpen, isLostTicketOpen]);
+  }, [vehicles, cancellingTx, isQrScannerOpen, isLostTicketOpen, isBulkCancelModalOpen]);
 
   const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
@@ -635,6 +707,106 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     } finally {
       setIsSubmittingExit(false);
     }
+  };
+
+  const handleOpenBulkCancelModal = (): void => {
+    if (!showBulkDispenserSelection || activeSelectedDispenserIds.length === 0) {
+      return;
+    }
+    setBulkCancelReason('Pencetan iseng dispenser');
+    setBulkCancelError(null);
+    setIsBulkCancelModalOpen(true);
+  };
+
+  const handleConfirmBulkCancel = async (
+    e: React.FormEvent<HTMLFormElement>
+  ): Promise<void> => {
+    e.preventDefault();
+    if (isSubmittingBulkCancel) {
+      return;
+    }
+    if (!showBulkDispenserSelection || activeSelectedDispenserIds.length === 0) {
+      setBulkCancelError('Pilih minimal 1 karcis dispenser yang akan dibersihkan.');
+      return;
+    }
+    if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setBulkCancelError(
+        'Pembersihan massal karcis iseng membutuhkan koneksi online ke server.'
+      );
+      return;
+    }
+
+    const cleanReason = bulkCancelReason.trim();
+    if (cleanReason.length < 3) {
+      setBulkCancelError('Alasan pembersihan massal wajib diisi minimal 3 karakter.');
+      return;
+    }
+
+    const targetIds = activeSelectedDispenserIds.slice(0, 50);
+    setBulkCancelError(null);
+    setIsSubmittingBulkCancel(true);
+    setFeedback(null);
+    try {
+      const res = await api.parking.bulkCancelDispenser({
+        transaction_ids: targetIds,
+        reason_notes: cleanReason,
+      });
+
+      if (res.cancelled_ids.length > 0) {
+        await offlineDb.local_parked.bulkDelete(res.cancelled_ids);
+      }
+
+      const cancelledSet = new Set(res.cancelled_ids);
+      const remaining = parkedList.filter((item) => !cancelledSet.has(item.id));
+      setParkedList(remaining);
+      setSelectedExitTx((prev) =>
+        prev && cancelledSet.has(prev.id) ? (remaining[0] ?? null) : prev
+      );
+      setSelectedDispenserIds([]);
+      setIsBulkCancelModalOpen(false);
+
+      const skippedSuffix =
+        res.skipped_ids.length > 0
+          ? ` (${res.skipped_ids.length} karcis dilewati karena status sudah berubah).`
+          : '.';
+      setFeedback({
+        ok: res.cancelled_count > 0,
+        text:
+          res.cancelled_count > 0
+            ? `${res.cancelled_count} karcis dispenser iseng berhasil dibersihkan dan dicatat di Log Audit${skippedSuffix}`
+            : 'Tidak ada karcis dispenser yang dapat dibatalkan.',
+      });
+    } catch (err) {
+      setBulkCancelError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal membersihkan karcis dispenser terpilih.'
+      );
+    } finally {
+      setIsSubmittingBulkCancel(false);
+    }
+  };
+
+  const renderEntrySourceBadges = (tx: ParkingTransaction): React.ReactNode => {
+    if (tx.entry_source === 'DISPENSER') {
+      return (
+        <>
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F0FDFA] border border-[#0D9488]/30 text-[11px] font-bold text-[#0F766E]">
+            Dispenser
+          </span>
+          {tx.vehicle_type_id === null && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFFBEB] border border-[#D97706]/40 text-[11px] font-bold text-[#B45309]">
+              Belum Pilih Jenis
+            </span>
+          )}
+        </>
+      );
+    }
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-semibold text-[#475569]">
+        Petugas
+      </span>
+    );
   };
 
   const computedTotal = selectedExitTx
@@ -1309,7 +1481,58 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                   {overnightCount}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectParkedFilter('dispenser')}
+                className={`min-h-[38px] px-3 rounded-full text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                  parkedFilter === 'dispenser'
+                    ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <Ticket className="w-3.5 h-3.5 shrink-0" />
+                <span>Dispenser</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full font-mono-tabular text-[11px] font-bold ${
+                    parkedFilter === 'dispenser'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#F0FDFA] text-[#0F766E]'
+                  }`}
+                >
+                  {dispenserCount}
+                </span>
+              </button>
             </div>
+
+            {showBulkDispenserSelection && (
+              <div className="p-3 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2.5">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F172A] cursor-pointer select-none min-h-[36px]">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleDispenserSelected}
+                    disabled={visibleDispenserIds.length === 0}
+                    onChange={handleToggleSelectAllDispenser}
+                    className="w-4 h-4 rounded border-[#CBD5E1] text-[#0F766E] focus:ring-[#0F766E] disabled:opacity-50"
+                  />
+                  <span>
+                    Pilih Semua Dispenser Tampil ({visibleDispenserIds.length})
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={activeSelectedDispenserIds.length === 0 || isSubmittingBulkCancel}
+                  onClick={handleOpenBulkCancelModal}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Bersihkan Karcis Iseng ({activeSelectedDispenserIds.length})
+                  </span>
+                </button>
+              </div>
+            )}
 
             {/* Mobile Card List (< md) */}
             <div className="md:hidden space-y-2.5">
@@ -1326,6 +1549,10 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                   const isPicked = selectedExitTx?.id === tx.id;
                   const isOvernight = isOvernightParked(tx.entry_time, nowMs);
                   const durationLabel = formatParkedDuration(tx.entry_time, nowMs);
+                  const isDispenserSelectable =
+                    showBulkDispenserSelection && tx.entry_source === 'DISPENSER';
+                  const isDispenserChecked =
+                    isDispenserSelectable && activeSelectedDispenserIds.includes(tx.id);
                   return (
                     <div
                       key={tx.id}
@@ -1342,33 +1569,42 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
-                              {tx.plate_number || 'Tanpa Plat'}
-                            </span>
-                            {tx.entry_source === 'DISPENSER' && (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#2563EB]/30 text-[11px] font-bold text-[#2563EB]">
-                                Dispenser
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {isDispenserSelectable && (
+                            <label className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center shrink-0 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={isDispenserChecked}
+                                onChange={() => handleToggleDispenserSelection(tx)}
+                                aria-label={`Pilih karcis dispenser ${tx.ticket_number}`}
+                                className="w-4 h-4 rounded border-[#CBD5E1] text-[#0F766E] focus:ring-[#0F766E]"
+                              />
+                            </label>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
+                                {tx.plate_number || 'Tanpa Plat'}
                               </span>
-                            )}
-                            {isOvernight && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] font-mono-tabular text-[11px] font-bold">
-                                <AlertTriangle className="w-3 h-3 shrink-0 text-[#D97706]" />
-                                <span>Menginap • {durationLabel}</span>
+                              {renderEntrySourceBadges(tx)}
+                              {isOvernight && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] font-mono-tabular text-[11px] font-bold">
+                                  <AlertTriangle className="w-3 h-3 shrink-0 text-[#D97706]" />
+                                  <span>Menginap • {durationLabel}</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-[#475569] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                                {tx.ticket_number}
                               </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-[#475569] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <span className="font-mono-tabular font-semibold text-[#0F172A]">
-                              {tx.ticket_number}
-                            </span>
-                            <span>•</span>
-                            <span>{tx.vehicle_name || 'Ditentukan di Keluar'}</span>
-                            <span>•</span>
-                            <span className="font-mono-tabular">
-                              {formatEntryDateTimeShort(tx.entry_time, nowMs)}
-                            </span>
+                              <span>•</span>
+                              <span>{tx.vehicle_name || 'Ditentukan di Keluar'}</span>
+                              <span>•</span>
+                              <span className="font-mono-tabular">
+                                {formatEntryDateTimeShort(tx.entry_time, nowMs)}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1413,6 +1649,18 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 <table className="w-full text-left border-collapse">
                   <thead className="sticky top-0 bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
                     <tr>
+                      {showBulkDispenserSelection && (
+                        <th className="py-2.5 px-2.5 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            checked={allVisibleDispenserSelected}
+                            disabled={visibleDispenserIds.length === 0}
+                            onChange={handleToggleSelectAllDispenser}
+                            aria-label="Pilih semua karcis dispenser tampil"
+                            className="w-4 h-4 rounded border-[#CBD5E1] text-[#0F766E] focus:ring-[#0F766E] disabled:opacity-50"
+                          />
+                        </th>
+                      )}
                       <th className="py-2.5 px-3">No. Karcis</th>
                       <th className="py-2.5 px-2.5">Plat Nomor</th>
                       <th className="py-2.5 px-2.5">Jenis</th>
@@ -1423,13 +1671,19 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                   <tbody className="divide-y divide-[#E2E8F0] text-sm">
                     {isLoadingParked ? (
                       <tr>
-                        <td colSpan={5} className="py-6 px-4 text-center text-[#475569]">
+                        <td
+                          colSpan={showBulkDispenserSelection ? 6 : 5}
+                          className="py-6 px-4 text-center text-[#475569]"
+                        >
                           Memuat kendaraan sedang parkir...
                         </td>
                       </tr>
                     ) : filteredParkedList.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-6 px-4 text-center text-[#475569]">
+                        <td
+                          colSpan={showBulkDispenserSelection ? 6 : 5}
+                          className="py-6 px-4 text-center text-[#475569]"
+                        >
                           Tidak ada kendaraan berstatus SEDANG PARKIR.
                         </td>
                       </tr>
@@ -1438,6 +1692,11 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                         const isPicked = selectedExitTx?.id === tx.id;
                         const isOvernight = isOvernightParked(tx.entry_time, nowMs);
                         const durationLabel = formatParkedDuration(tx.entry_time, nowMs);
+                        const isDispenserRow = tx.entry_source === 'DISPENSER';
+                        const isDispenserChecked =
+                          showBulkDispenserSelection &&
+                          isDispenserRow &&
+                          activeSelectedDispenserIds.includes(tx.id);
                         return (
                           <tr
                             key={tx.id}
@@ -1453,17 +1712,28 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                                   : 'hover:bg-[#F8FAFC] transition-colors'
                             }`}
                           >
+                            {showBulkDispenserSelection && (
+                              <td className="py-2.5 px-2.5 text-center">
+                                {isDispenserRow ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={isDispenserChecked}
+                                    onChange={() => handleToggleDispenserSelection(tx)}
+                                    aria-label={`Pilih karcis dispenser ${tx.ticket_number}`}
+                                    className="w-4 h-4 rounded border-[#CBD5E1] text-[#0F766E] focus:ring-[#0F766E]"
+                                  />
+                                ) : (
+                                  <span className="text-xs text-[#94A3B8]">—</span>
+                                )}
+                              </td>
+                            )}
                             <td className="py-2.5 px-3 font-mono-tabular font-semibold text-[#0F172A] whitespace-nowrap">
                               {tx.ticket_number}
                             </td>
                             <td className="py-2.5 px-2.5 font-mono-tabular font-bold text-[#0F172A]">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span>{tx.plate_number || 'Tanpa Plat'}</span>
-                                {tx.entry_source === 'DISPENSER' && (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#2563EB]/30 text-[10px] font-bold text-[#2563EB]">
-                                    Dispenser
-                                  </span>
-                                )}
+                                {renderEntrySourceBadges(tx)}
                               </div>
                               {isOvernight && (
                                 <div className="mt-1">
@@ -1663,6 +1933,107 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
           }}
           onSubmit={handleLostTicketSubmit}
         />
+      )}
+
+      {isBulkCancelModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F172A]/55 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-cancel-modal-title"
+        >
+          <div className="w-full sm:max-w-md bg-[#FFFFFF] border-t sm:border border-[#E2E8F0] rounded-t-2xl sm:rounded-xl shadow-2xl max-h-[90dvh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-2 sticky top-0 bg-[#FFFFFF]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-[#FEF2F2] border border-[#DC2626]/20 flex items-center justify-center text-[#DC2626] shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="bulk-cancel-modal-title"
+                    className="font-headline text-base font-bold text-[#0F172A] truncate"
+                  >
+                    Bersihkan Karcis Dispenser Iseng
+                  </h3>
+                  <p className="text-xs text-[#475569] truncate">
+                    {activeSelectedDispenserIds.length} karcis terpilih akan dibatalkan
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingBulkCancel}
+                onClick={() => setIsBulkCancelModalOpen(false)}
+                aria-label="Tutup dialog pembersihan karcis iseng"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-50"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleConfirmBulkCancel(e)}
+              className="p-5 space-y-4"
+            >
+              <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#DC2626]/25 text-xs font-medium text-[#991B1B]">
+                Hanya karcis Dispenser berstatus <strong>SEDANG PARKIR</strong> yang akan
+                dibatalkan dan otomatis disetujui pada Log Audit sebagai{' '}
+                <strong>Karcis Dispenser Iseng</strong>.
+              </div>
+
+              <div>
+                <label
+                  htmlFor="bulk-cancel-reason-input"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#475569] mb-1.5"
+                >
+                  Alasan Pembersihan Massal <span className="text-[#DC2626]">*</span>
+                </label>
+                <input
+                  id="bulk-cancel-reason-input"
+                  type="text"
+                  maxLength={140}
+                  value={bulkCancelReason}
+                  onChange={(e) => {
+                    setBulkCancelReason(e.target.value);
+                    setBulkCancelError(null);
+                  }}
+                  placeholder="Pencetan iseng dispenser"
+                  className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] text-sm text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/25 focus:border-[#DC2626]"
+                />
+              </div>
+
+              {bulkCancelError && (
+                <div className="p-3 rounded-lg bg-[#FEF2F2] border border-[#DC2626]/30 text-xs font-medium text-[#DC2626] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{bulkCancelError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+                <button
+                  type="button"
+                  disabled={isSubmittingBulkCancel}
+                  onClick={() => setIsBulkCancelModalOpen(false)}
+                  className="w-full sm:w-auto min-h-[44px] px-4 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-sm font-semibold text-[#475569] disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingBulkCancel || bulkCancelReason.trim().length < 3}
+                  className="w-full sm:flex-1 min-h-[44px] px-4 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isSubmittingBulkCancel
+                      ? 'Membersihkan...'
+                      : `Bersihkan ${activeSelectedDispenserIds.length} Karcis`}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
