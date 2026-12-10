@@ -83,12 +83,14 @@ export const CancelTicketModal: React.FC<CancelTicketModalProps> = ({
             <div className="flex items-center justify-between text-xs text-[#475569]">
               <span>Plat Nomor</span>
               <span className="font-mono-tabular font-extrabold text-sm text-[#0F172A]">
-                {transaction.plate_number}
+                {transaction.plate_number || '—'}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs text-[#475569]">
               <span>Jenis Kendaraan</span>
-              <span className="font-semibold text-[#0F172A]">{transaction.vehicle_name}</span>
+              <span className="font-semibold text-[#0F172A]">
+                {transaction.vehicle_name || 'Ditentukan di Keluar'}
+              </span>
             </div>
           </div>
 

@@ -354,7 +354,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const vehicleInfo = vehicleInfoMap.get(payload.vehicle_type_id);
+      const vehicleInfo =
+        payload.vehicle_type_id !== null ? vehicleInfoMap.get(payload.vehicle_type_id) : undefined;
       if (!vehicleInfo) {
         failed.push({
           idempotencyKey: rawItem.idempotencyKey,
@@ -373,7 +374,8 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         continue;
       }
 
-      const plate = payload.plate_number.trim().toUpperCase();
+      const plate =
+        typeof payload.plate_number === 'string' ? payload.plate_number.trim().toUpperCase() : '';
       const entryTime = payload.entry_time || new Date().toISOString();
       const billingMonth = payload.billing_month || entryTime.slice(0, 7);
 

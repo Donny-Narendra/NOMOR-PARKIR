@@ -170,8 +170,8 @@ export function buildMonthBackupWorkbook(data: ExportMonthResponse): XLSX.WorkBo
   for (const row of data.rows) {
     detailRows.push([
       row.ticket_number,
-      row.plate_number,
-      row.vehicle_name,
+      row.plate_number ?? '-',
+      row.vehicle_name ?? 'Ditentukan di Keluar',
       formatDateTimeId(row.entry_time),
       formatDateTimeId(row.exit_time),
       formatStatusLabel(row.status),

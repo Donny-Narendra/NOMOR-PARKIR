@@ -741,13 +741,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
-                        {tx.plate_number}
+                        {tx.plate_number || '—'}
                       </span>
                       <div className="text-xs text-[#475569] mt-0.5">
                         <span className="font-mono-tabular font-semibold text-[#0F172A]">
                           {tx.ticket_number}
                         </span>{' '}
-                        • {tx.vehicle_name}
+                        • {tx.vehicle_name || 'Ditentukan di Keluar'}
                       </div>
                     </div>
                     <span
@@ -817,9 +817,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                         <div>Keluar: {formatDateTimeShort(tx.exit_time)}</div>
                       </td>
                       <td className="py-3.5 px-5 font-mono-tabular font-bold text-[#0F172A]">
-                        {tx.plate_number}
+                        {tx.plate_number || '—'}
                       </td>
-                      <td className="py-3.5 px-5 text-[#0F172A]">{tx.vehicle_name}</td>
+                      <td className="py-3.5 px-5 text-[#0F172A]">
+                        {tx.vehicle_name || 'Ditentukan di Keluar'}
+                      </td>
                       <td className="py-3.5 px-5">
                         <span
                           className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${badge.className}`}

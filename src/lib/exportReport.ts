@@ -70,8 +70,8 @@ export function exportTransactionsToCsv(
       tx.ticket_number,
       formatDateTime(tx.entry_time),
       formatDateTime(tx.exit_time),
-      tx.plate_number,
-      tx.vehicle_name,
+      tx.plate_number ?? '-',
+      tx.vehicle_name ?? 'Ditentukan di Keluar',
       paymentLabel(tx),
       String(tx.amount),
       tx.vip_reason ?? '',
@@ -147,8 +147,8 @@ export function exportTransactionsToExcel(report: DashboardReportResponse): void
         <td>${escapeHtml(tx.ticket_number)}</td>
         <td>${escapeHtml(formatDateTime(tx.entry_time))}</td>
         <td>${escapeHtml(formatDateTime(tx.exit_time))}</td>
-        <td>${escapeHtml(tx.plate_number)}</td>
-        <td>${escapeHtml(tx.vehicle_name)}</td>
+        <td>${escapeHtml(tx.plate_number ?? '-')}</td>
+        <td>${escapeHtml(tx.vehicle_name ?? 'Ditentukan di Keluar')}</td>
         <td>${escapeHtml(paymentLabel(tx))}</td>
         <td>${tx.amount}</td>
         <td>${escapeHtml(tx.vip_reason ?? '')}</td>
@@ -244,8 +244,8 @@ export function exportReportToPdf(report: DashboardReportResponse): void {
         <td>${escapeHtml(tx.ticket_number)}</td>
         <td>${escapeHtml(formatDateTime(tx.entry_time))}</td>
         <td>${escapeHtml(formatDateTime(tx.exit_time))}</td>
-        <td><strong>${escapeHtml(tx.plate_number)}</strong></td>
-        <td>${escapeHtml(tx.vehicle_name)}</td>
+        <td><strong>${escapeHtml(tx.plate_number ?? '-')}</strong></td>
+        <td>${escapeHtml(tx.vehicle_name ?? 'Ditentukan di Keluar')}</td>
         <td>${escapeHtml(paymentLabel(tx))}</td>
         <td style="text-align:right;font-family:monospace;">${escapeHtml(formatRupiah(tx.amount))}</td>
         <td>${escapeHtml(tx.vip_reason ?? '-')}</td>

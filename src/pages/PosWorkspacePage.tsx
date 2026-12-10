@@ -249,7 +249,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       if (!q) return true;
       return (
         tx.ticket_number.toUpperCase().includes(q) ||
-        tx.plate_number.toUpperCase().includes(q)
+        (tx.plate_number ?? '').toUpperCase().includes(q)
       );
     });
 
@@ -376,8 +376,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       const printRes = await dispatchTicketPrint({
         ticketNumber: offlineTx.ticket_number,
-        plateNumber: offlineTx.plate_number,
-        vehicleName: offlineTx.vehicle_name,
+        plateNumber: offlineTx.plate_number ?? '-',
+        vehicleName: offlineTx.vehicle_name ?? 'Ditentukan di Keluar',
         entryTimeFormatted: formatTicketDateTimeWib(offlineTx.entry_time),
         amount: offlineTx.flat_rate,
         receiptType: 'ENTRY',
@@ -385,7 +385,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       setFeedback({
         ok: printRes.ok,
-        text: `Mode Offline: Karcis ${offlineTx.ticket_number} (${offlineTx.plate_number}) masuk antrean sync. ${printRes.message}`,
+        text: `Mode Offline: Karcis ${offlineTx.ticket_number} (${offlineTx.plate_number ?? '-'}) masuk antrean sync. ${printRes.message}`,
       });
       plateInputRef.current?.focus();
     };
@@ -412,8 +412,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       const printRes = await dispatchTicketPrint({
         ticketNumber: transaction.ticket_number,
-        plateNumber: transaction.plate_number,
-        vehicleName: transaction.vehicle_name,
+        plateNumber: transaction.plate_number ?? '-',
+        vehicleName: transaction.vehicle_name ?? 'Ditentukan di Keluar',
         entryTimeFormatted: formatTicketDateTimeWib(transaction.entry_time),
         amount: transaction.flat_rate,
         receiptType: 'ENTRY',
@@ -421,7 +421,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       setFeedback({
         ok: printRes.ok,
-        text: `Karcis ${transaction.ticket_number} (${transaction.plate_number}) tercatat. ${printRes.message}`,
+        text: `Karcis ${transaction.ticket_number} (${transaction.plate_number ?? '-'}) tercatat. ${printRes.message}`,
       });
       plateInputRef.current?.focus();
     } catch (err) {
@@ -482,8 +482,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setIsMobilePaymentOpen(false);
       setLastCompletedExit({
         ticketNumber: selectedExitTx.ticket_number,
-        plateNumber: selectedExitTx.plate_number,
-        vehicleName: selectedExitTx.vehicle_name,
+        plateNumber: selectedExitTx.plate_number ?? '-',
+        vehicleName: selectedExitTx.vehicle_name ?? 'Ditentukan di Keluar',
         entryTimeFormatted: formatTicketDateTimeWib(selectedExitTx.entry_time),
         exitTimeFormatted: formatTicketDateTimeWib(exitTime),
         amount: paymentMethod === 'VIP' ? 0 : selectedExitTx.flat_rate,
@@ -495,7 +495,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       setFeedback({
         ok: true,
-        text: `Mode Offline: Pembayaran ${selectedExitTx.ticket_number} (${selectedExitTx.plate_number}) disimpan ke antrean sync.`,
+        text: `Mode Offline: Pembayaran ${selectedExitTx.ticket_number} (${selectedExitTx.plate_number ?? '-'}) disimpan ke antrean sync.`,
       });
     };
 
@@ -525,8 +525,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setIsMobilePaymentOpen(false);
       setLastCompletedExit({
         ticketNumber: res.transaction.ticket_number,
-        plateNumber: res.transaction.plate_number,
-        vehicleName: res.transaction.vehicle_name,
+        plateNumber: res.transaction.plate_number ?? '-',
+        vehicleName: res.transaction.vehicle_name ?? 'Ditentukan di Keluar',
         entryTimeFormatted: formatTicketDateTimeWib(res.transaction.entry_time),
         exitTimeFormatted: formatTicketDateTimeWib(
           res.transaction.exit_time ?? new Date().toISOString()
@@ -540,7 +540,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       setFeedback({
         ok: true,
-        text: `Pembayaran ${res.transaction.ticket_number} (${res.transaction.plate_number}) selesai — ${
+        text: `Pembayaran ${res.transaction.ticket_number} (${res.transaction.plate_number ?? '-'}) selesai — ${
           res.transaction.payment_method === 'VIP'
             ? `Gratis / VIP (${res.transaction.vip_reason ?? '-'})`
             : formatRupiah(res.transaction.amount)
@@ -613,8 +613,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
     const printRes = await dispatchTicketPrint({
       ticketNumber: tx.ticket_number,
-      plateNumber: tx.plate_number,
-      vehicleName: tx.vehicle_name,
+      plateNumber: tx.plate_number ?? '-',
+      vehicleName: tx.vehicle_name ?? 'Ditentukan di Keluar',
       entryTimeFormatted: formatTicketDateTimeWib(tx.entry_time),
       amount: tx.flat_rate,
       receiptType: 'ENTRY',
@@ -653,10 +653,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             </p>
             <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-1">
               <span className="font-mono-tabular text-xl font-extrabold text-[#0F172A]">
-                {selectedExitTx.plate_number}
+                {selectedExitTx.plate_number || 'Tanpa Plat'}
               </span>
+              {selectedExitTx.entry_source === 'DISPENSER' && (
+                <span className="px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#2563EB]/30 text-[11px] font-bold text-[#2563EB]">
+                  Dispenser
+                </span>
+              )}
               <span className="px-2.5 py-0.5 rounded-md bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-semibold text-[#475569]">
-                {selectedExitTx.vehicle_name}
+                {selectedExitTx.vehicle_name || 'Ditentukan di Keluar'}
               </span>
             </div>
           </div>
@@ -1066,8 +1071,13 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono-tabular text-base font-extrabold text-[#0F172A]">
-                              {tx.plate_number}
+                              {tx.plate_number || 'Tanpa Plat'}
                             </span>
+                            {tx.entry_source === 'DISPENSER' && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#2563EB]/30 text-[11px] font-bold text-[#2563EB]">
+                                Dispenser
+                              </span>
+                            )}
                             {isOvernight && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] font-mono-tabular text-[11px] font-bold">
                                 <AlertTriangle className="w-3 h-3 shrink-0 text-[#D97706]" />
@@ -1080,7 +1090,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                               {tx.ticket_number}
                             </span>
                             <span>•</span>
-                            <span>{tx.vehicle_name}</span>
+                            <span>{tx.vehicle_name || 'Ditentukan di Keluar'}</span>
                             <span>•</span>
                             <span className="font-mono-tabular">
                               {formatEntryDateTimeShort(tx.entry_time, nowMs)}
@@ -1173,7 +1183,14 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                               {tx.ticket_number}
                             </td>
                             <td className="py-2.5 px-2.5 font-mono-tabular font-bold text-[#0F172A]">
-                              <div>{tx.plate_number}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>{tx.plate_number || 'Tanpa Plat'}</span>
+                                {tx.entry_source === 'DISPENSER' && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#2563EB]/30 text-[10px] font-bold text-[#2563EB]">
+                                    Dispenser
+                                  </span>
+                                )}
+                              </div>
                               {isOvernight && (
                                 <div className="mt-1">
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] font-mono-tabular text-[11px] font-bold whitespace-nowrap">
@@ -1183,7 +1200,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                                 </div>
                               )}
                             </td>
-                            <td className="py-2.5 px-2.5 text-xs text-[#475569]">{tx.vehicle_name}</td>
+                            <td className="py-2.5 px-2.5 text-xs text-[#475569]">
+                              {tx.vehicle_name || 'Ditentukan di Keluar'}
+                            </td>
                             <td className="py-2.5 px-2.5 font-mono-tabular text-xs text-[#475569] whitespace-nowrap">
                               {formatEntryDateTimeShort(tx.entry_time, nowMs)}
                             </td>
@@ -1302,7 +1321,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               await loadFromOfflineCache();
               setFeedback({
                 ok: true,
-                text: `Karcis ${targetTx.ticket_number} (${targetTx.plate_number}) dibatalkan secara offline dan masuk antrean sinkronisasi.`,
+                text: `Karcis ${targetTx.ticket_number} (${targetTx.plate_number ?? '-'}) dibatalkan secara offline dan masuk antrean sinkronisasi.`,
               });
               setCancellingTx(null);
             };
@@ -1329,7 +1348,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                   : 'Otomatis disetujui di Log Audit.';
               setFeedback({
                 ok: true,
-                text: `Karcis ${targetTx.ticket_number} (${targetTx.plate_number}) berhasil dibatalkan. ${reviewLabel}`,
+                text: `Karcis ${targetTx.ticket_number} (${targetTx.plate_number ?? '-'}) berhasil dibatalkan. ${reviewLabel}`,
               });
               setCancellingTx(null);
             } catch (err) {
