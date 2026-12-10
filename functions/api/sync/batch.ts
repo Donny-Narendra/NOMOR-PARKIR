@@ -14,7 +14,7 @@ const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const D1_MAX_BIND_PARAMS = 90;
-const D1_MAX_BATCH_STATEMENTS = 100;
+const D1_MAX_BATCH_STATEMENTS = 35;
 
 function isValidPaymentMethod(method: unknown): method is PaymentMethod {
   return method === 'CASH' || method === 'QRIS' || method === 'VIP';
@@ -677,16 +677,29 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   let updatedActiveShift: ShiftRecord | null = null;
   if (openShiftRow) {
     updatedActiveShift = await computeLiveShiftTotals(context.env.DB, openShiftRow);
-    await context.env.DB.prepare(
-      'UPDATE shifts SET expected_cash = ?, expected_qris = ?, vip_count = ? WHERE id = ?'
-    )
-      .bind(
-        updatedActiveShift.expected_cash,
-        updatedActiveShift.expected_qris,
-        updatedActiveShift.vip_count,
-        openShiftRow.id
+    const shiftTotalsChanged =
+      updatedActiveShift.expected_cash !== openShiftRow.expected_cash ||
+      updatedActiveShift.expected_qris !== openShiftRow.expected_qris ||
+      updatedActiveShift.vip_count !== openShiftRow.vip_count;
+
+    if (shiftTotalsChanged) {
+      await context.env.DB.prepare(
+        `UPDATE shifts
+         SET expected_cash = ?, expected_qris = ?, vip_count = ?
+         WHERE id = ?
+           AND (expected_cash != ? OR expected_qris != ? OR vip_count != ?)`
       )
-      .run();
+        .bind(
+          updatedActiveShift.expected_cash,
+          updatedActiveShift.expected_qris,
+          updatedActiveShift.vip_count,
+          openShiftRow.id,
+          updatedActiveShift.expected_cash,
+          updatedActiveShift.expected_qris,
+          updatedActiveShift.vip_count
+        )
+        .run();
+    }
   }
 
   return jsonResponse(

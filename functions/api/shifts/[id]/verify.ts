@@ -32,7 +32,7 @@ export const onRequestPost = async (
   }
 
   await context.env.DB.prepare(
-    "UPDATE shifts SET status = 'VERIFIED', verified_by = ? WHERE id = ?"
+    "UPDATE shifts SET status = 'VERIFIED', verified_by = ? WHERE id = ? AND status = 'CLOSED'"
   )
     .bind(auth.user.id, shiftId)
     .run();

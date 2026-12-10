@@ -153,16 +153,30 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   }
 
   const updatedShift = await computeLiveShiftTotals(context.env.DB, openShiftRow);
-  const batchFollowUps: D1PreparedStatement[] = [
-    context.env.DB.prepare(
-      'UPDATE shifts SET expected_cash = ?, expected_qris = ?, vip_count = ? WHERE id = ?'
-    ).bind(
-      updatedShift.expected_cash,
-      updatedShift.expected_qris,
-      updatedShift.vip_count,
-      openShiftRow.id
-    ),
-  ];
+  const batchFollowUps: D1PreparedStatement[] = [];
+  const shiftTotalsChanged =
+    updatedShift.expected_cash !== openShiftRow.expected_cash ||
+    updatedShift.expected_qris !== openShiftRow.expected_qris ||
+    updatedShift.vip_count !== openShiftRow.vip_count;
+
+  if (shiftTotalsChanged) {
+    batchFollowUps.push(
+      context.env.DB.prepare(
+        `UPDATE shifts
+         SET expected_cash = ?, expected_qris = ?, vip_count = ?
+         WHERE id = ?
+           AND (expected_cash != ? OR expected_qris != ? OR vip_count != ?)`
+      ).bind(
+        updatedShift.expected_cash,
+        updatedShift.expected_qris,
+        updatedShift.vip_count,
+        openShiftRow.id,
+        updatedShift.expected_cash,
+        updatedShift.expected_qris,
+        updatedShift.vip_count
+      )
+    );
+  }
 
   if (paymentMethod === 'VIP') {
     const isSupervisorOrAdmin =
@@ -197,7 +211,9 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     );
   }
 
-  await context.env.DB.batch(batchFollowUps);
+  if (batchFollowUps.length > 0) {
+    await context.env.DB.batch(batchFollowUps);
+  }
 
   const transaction: ParkingTransaction = {
     ...existing,

@@ -2,6 +2,8 @@ import type { RollupPayload, RollupResponse } from '../../../src/types/domain';
 import { requireRoles } from '../_lib/auth-middleware';
 import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
 
+const D1_MAX_BATCH_STATEMENTS = 30;
+
 interface RollupAggregateRow {
   vehicle_type_id: number;
   total_vehicles: number | null;
@@ -91,7 +93,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
            total_qris_count = excluded.total_qris_count,
            total_qris_amount = excluded.total_qris_amount,
            total_vip_count = excluded.total_vip_count,
-           closed_at = excluded.closed_at`
+           closed_at = excluded.closed_at
+         WHERE monthly_summaries.total_vehicles != excluded.total_vehicles
+            OR monthly_summaries.total_cash_count != excluded.total_cash_count
+            OR monthly_summaries.total_cash_amount != excluded.total_cash_amount
+            OR monthly_summaries.total_qris_count != excluded.total_qris_count
+            OR monthly_summaries.total_qris_amount != excluded.total_qris_amount
+            OR monthly_summaries.total_vip_count != excluded.total_vip_count`
       ).bind(
         billingMonth,
         row.vehicle_type_id,
@@ -106,8 +114,9 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     );
   }
 
-  if (statements.length > 0) {
-    await context.env.DB.batch(statements);
+  for (let start = 0; start < statements.length; start += D1_MAX_BATCH_STATEMENTS) {
+    const chunk = statements.slice(start, start + D1_MAX_BATCH_STATEMENTS);
+    await context.env.DB.batch(chunk);
   }
 
   let purgedTransactions = 0;
