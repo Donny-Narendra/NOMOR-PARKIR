@@ -8,6 +8,13 @@ import { requireRoles } from '../_lib/auth-middleware';
 import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
 import { computeLiveShiftTotals } from '../shifts/index';
 
+interface VehicleTypeRow {
+  id: number;
+  name: string;
+  flat_rate: number;
+  shortcut_key: string;
+}
+
 function isValidPaymentMethod(method: unknown): method is PaymentMethod {
   return method === 'CASH' || method === 'QRIS' || method === 'VIP';
 }
@@ -29,9 +36,24 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     typeof body.transaction_id === 'string' ? body.transaction_id.trim() : '';
   const paymentMethod = body.payment_method;
   const vipReason = typeof body.vip_reason === 'string' ? body.vip_reason.trim() : '';
+  const requestedVehicleTypeId =
+    typeof body.vehicle_type_id === 'number' &&
+    Number.isInteger(body.vehicle_type_id) &&
+    body.vehicle_type_id > 0
+      ? body.vehicle_type_id
+      : null;
+  const downgradeReason =
+    typeof body.downgrade_reason === 'string' ? body.downgrade_reason.trim() : '';
 
   if (!transactionId) {
     return errorResponse('ID transaksi wajib diisi.', 400);
+  }
+  if (
+    body.vehicle_type_id !== undefined &&
+    body.vehicle_type_id !== null &&
+    requestedVehicleTypeId === null
+  ) {
+    return errorResponse('Jenis kendaraan tidak valid.', 400);
   }
   if (!isValidPaymentMethod(paymentMethod)) {
     return errorResponse('Metode pembayaran harus CASH, QRIS, atau VIP.', 400);
@@ -111,14 +133,83 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return errorResponse('Transaksi ini sudah diselesaikan atau dibatalkan.', 409);
   }
 
+  let finalVehicleTypeId: number;
+  let finalVehicleName: string;
+  let finalFlatRate: number;
+  let finalShortcutKey: string | null = existing.shortcut_key;
+  let isDowngrade = false;
+  let oldVehicleName = existing.vehicle_name ?? '-';
+  let rateDiff = 0;
+
+  if (existing.vehicle_type_id === null) {
+    if (requestedVehicleTypeId === null) {
+      return errorResponse(
+        'Jenis kendaraan wajib dipilih untuk karcis dispenser umum.',
+        400
+      );
+    }
+
+    const targetVehicle = await context.env.DB.prepare(
+      'SELECT id, name, flat_rate, shortcut_key FROM vehicle_types WHERE id = ? LIMIT 1'
+    )
+      .bind(requestedVehicleTypeId)
+      .first<VehicleTypeRow>();
+
+    if (!targetVehicle) {
+      return errorResponse('Jenis kendaraan tidak ditemukan.', 400);
+    }
+
+    finalVehicleTypeId = targetVehicle.id;
+    finalVehicleName = targetVehicle.name;
+    finalFlatRate = targetVehicle.flat_rate;
+    finalShortcutKey = targetVehicle.shortcut_key;
+  } else {
+    finalVehicleTypeId = existing.vehicle_type_id;
+    finalVehicleName = existing.vehicle_name ?? 'Lainnya';
+    finalFlatRate = existing.flat_rate;
+
+    if (
+      requestedVehicleTypeId !== null &&
+      requestedVehicleTypeId !== existing.vehicle_type_id
+    ) {
+      const targetVehicle = await context.env.DB.prepare(
+        'SELECT id, name, flat_rate, shortcut_key FROM vehicle_types WHERE id = ? LIMIT 1'
+      )
+        .bind(requestedVehicleTypeId)
+        .first<VehicleTypeRow>();
+
+      if (!targetVehicle) {
+        return errorResponse('Jenis kendaraan tidak ditemukan.', 400);
+      }
+
+      if (targetVehicle.flat_rate < existing.flat_rate) {
+        if (downgradeReason.length < 3) {
+          return errorResponse(
+            'Alasan penurunan kategori kendaraan wajib diisi.',
+            400
+          );
+        }
+        isDowngrade = true;
+        oldVehicleName = existing.vehicle_name ?? '-';
+        rateDiff = existing.flat_rate - targetVehicle.flat_rate;
+      }
+
+      finalVehicleTypeId = targetVehicle.id;
+      finalVehicleName = targetVehicle.name;
+      finalFlatRate = targetVehicle.flat_rate;
+      finalShortcutKey = targetVehicle.shortcut_key;
+    }
+  }
+
   const exitTime = new Date().toISOString();
   const isVip = paymentMethod === 'VIP' ? 1 : 0;
-  const finalAmount = paymentMethod === 'VIP' ? 0 : existing.flat_rate;
+  const finalAmount = paymentMethod === 'VIP' ? 0 : finalFlatRate;
   const finalVipReason = paymentMethod === 'VIP' ? vipReason : null;
 
   const updateResult = await context.env.DB.prepare(
     `UPDATE parking_transactions
-     SET status = 'COMPLETED',
+     SET vehicle_type_id = ?,
+         status = 'COMPLETED',
          exit_time = ?,
          exit_shift_id = ?,
          payment_method = ?,
@@ -128,6 +219,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
      WHERE id = ? AND status = 'PARKED'`
   )
     .bind(
+      finalVehicleTypeId,
       exitTime,
       openShiftRow.id,
       paymentMethod,
@@ -179,10 +271,15 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     );
   }
 
+  const isSupervisorOrAdmin =
+    auth.user.role === 'PENGAWAS' || auth.user.role === 'ADMIN';
+  const reviewStatus = isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW';
+  const shiftIdForAudit = typeof openShiftRow.id === 'number' ? openShiftRow.id : null;
+
   if (paymentMethod === 'VIP') {
-    const isSupervisorOrAdmin =
-      auth.user.role === 'PENGAWAS' || auth.user.role === 'ADMIN';
-    const reviewStatus = isSupervisorOrAdmin ? 'APPROVED' : 'PENDING_REVIEW';
+    const vipReasonNotes = isDowngrade
+      ? `Downgrade ${oldVehicleName} -> ${finalVehicleName} (selisih Rp ${rateDiff}): ${downgradeReason}`
+      : null;
     batchFollowUps.push(
       context.env.DB.prepare(
         `INSERT OR IGNORE INTO exception_audit_logs (
@@ -190,16 +287,46 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
            normal_rate, action_type, reason_category, reason_notes, shift_id,
            actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
            reviewed_at, review_notes, billing_month, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, NULL, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, 'VIP', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
       ).bind(
         crypto.randomUUID(),
         existing.id,
         existing.ticket_number,
         existing.plate_number ?? '-',
-        existing.vehicle_name ?? 'Ditentukan di Keluar',
-        existing.flat_rate,
+        finalVehicleName,
+        finalFlatRate,
         vipReason,
-        typeof openShiftRow.id === 'number' ? openShiftRow.id : null,
+        vipReasonNotes,
+        shiftIdForAudit,
+        auth.user.id,
+        auth.user.full_name,
+        reviewStatus,
+        isSupervisorOrAdmin ? auth.user.id : null,
+        isSupervisorOrAdmin ? auth.user.full_name : null,
+        isSupervisorOrAdmin ? exitTime : null,
+        existing.billing_month,
+        exitTime
+      )
+    );
+  } else if (isDowngrade) {
+    batchFollowUps.push(
+      context.env.DB.prepare(
+        `INSERT OR IGNORE INTO exception_audit_logs (
+           id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+           normal_rate, action_type, reason_category, reason_notes, shift_id,
+           actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+           reviewed_at, review_notes, billing_month, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 'DOWNGRADE', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).bind(
+        crypto.randomUUID(),
+        existing.id,
+        existing.ticket_number,
+        existing.plate_number ?? '-',
+        `${oldVehicleName} -> ${finalVehicleName}`,
+        rateDiff,
+        'Penurunan Kategori Kendaraan',
+        downgradeReason,
+        shiftIdForAudit,
         auth.user.id,
         auth.user.full_name,
         reviewStatus,
@@ -218,6 +345,10 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
 
   const transaction: ParkingTransaction = {
     ...existing,
+    vehicle_type_id: finalVehicleTypeId,
+    vehicle_name: finalVehicleName,
+    flat_rate: finalFlatRate,
+    shortcut_key: finalShortcutKey,
     exit_time: exitTime,
     exit_shift_id: openShiftRow.id,
     status: 'COMPLETED',
