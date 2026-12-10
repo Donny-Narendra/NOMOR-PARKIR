@@ -1,16 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Lock } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Lock, Maximize2, Ticket } from 'lucide-react';
 import { AppShell, type NavSection } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { offlineDb } from './db/offlineDb';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { api, ApiClientError, SESSION_REPLACED_CODE } from './lib/api';
+import { DispenserKioskPage } from './pages/DispenserKioskPage';
 import { LoginPage } from './pages/LoginPage';
 import { PosWorkspacePage } from './pages/PosWorkspacePage';
 import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
 import { ShiftsPage } from './pages/ShiftsPage';
-import type { ShiftRecord } from './types/domain';
+import type { DispenserDeviceConfig, ShiftRecord } from './types/domain';
+import { loadDispenserConfig } from './utils/dispenserConfig';
 
 function getPageTitle(section: NavSection): string {
   switch (section) {
@@ -25,9 +27,89 @@ function getPageTitle(section: NavSection): string {
   }
 }
 
+interface ReauthAlertBannerProps {
+  username: string;
+  syncAuthWarning: string | null;
+  reauthPassword: string;
+  reauthError: string | null;
+  isReauthenticating: boolean;
+  onPasswordChange: (value: string) => void;
+  onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
+  className?: string;
+}
+
+const ReauthAlertBanner: React.FC<ReauthAlertBannerProps> = ({
+  username,
+  syncAuthWarning,
+  reauthPassword,
+  reauthError,
+  isReauthenticating,
+  onPasswordChange,
+  onSubmit,
+  className = 'mb-5',
+}) => (
+  <div
+    role="alert"
+    data-kiosk-ignore-hotkey="true"
+    className={`${className} p-4 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] space-y-3`}
+  >
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-start gap-2.5 text-sm font-semibold">
+        <Lock className="w-5 h-5 shrink-0 text-[#D97706] mt-0.5" />
+        <div>
+          <p>
+            {syncAuthWarning
+              ? 'Sesi login habis — Login ulang diperlukan untuk sinkronisasi'
+              : 'Koneksi kembali online — Autentikasi ulang diperlukan untuk sinkronisasi'}
+          </p>
+          <p className="text-xs font-medium text-[#92400E] mt-0.5">
+            {syncAuthWarning ??
+              `Anda masuk menggunakan sesi offline (${username}). Masukkan password untuk memperbarui token JWT sebelum mengirim antrean ke server.`}{' '}
+            Antrean transaksi tetap tersimpan aman di perangkat.
+          </p>
+        </div>
+      </div>
+
+      <form className="flex flex-wrap items-center gap-2 w-full sm:w-auto" onSubmit={onSubmit}>
+        <input
+          type="password"
+          value={reauthPassword}
+          onChange={(e) => onPasswordChange(e.target.value)}
+          placeholder="Password akun..."
+          aria-label="Password untuk autentikasi ulang"
+          className="min-h-[40px] flex-1 sm:w-48 px-3 rounded-lg border border-[#D97706]/50 bg-[#FFFFFF] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+        />
+        <button
+          type="submit"
+          disabled={isReauthenticating}
+          className="min-h-[40px] px-4 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-bold transition-colors disabled:opacity-60"
+        >
+          {isReauthenticating ? 'Memverifikasi...' : 'Sinkronkan Sesi'}
+        </button>
+      </form>
+    </div>
+
+    {reauthError && (
+      <p className="text-xs font-bold text-[#991B1B] bg-[#FEF2F2] border border-[#DC2626]/40 rounded px-3 py-2">
+        {reauthError}
+      </p>
+    )}
+  </div>
+);
+
 const AuthenticatedWorkspace: React.FC = () => {
   const { user, isLoading, isOfflineSession, needsReauth, reauthenticate, requireReauth, logout } =
     useAuth();
+  const [dispenserConfig, setDispenserConfig] = useState<DispenserDeviceConfig>(() =>
+    loadDispenserConfig()
+  );
+  const [isKioskScreenActive, setIsKioskScreenActive] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/dispenser') {
+      return true;
+    }
+    return loadDispenserConfig().deviceMode === 'DISPENSER';
+  });
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('vehicles');
   const [activeNav, setActiveNav] = useState<NavSection>('pos');
   const [posParkedFilter, setPosParkedFilter] = useState<'all' | 'overnight'>(() => {
     if (typeof window === 'undefined') return 'all';
@@ -41,15 +123,24 @@ const AuthenticatedWorkspace: React.FC = () => {
   const [reauthError, setReauthError] = useState<string | null>(null);
   const [syncAuthWarning, setSyncAuthWarning] = useState<string | null>(null);
   const [isReauthenticating, setIsReauthenticating] = useState<boolean>(false);
+  const shiftUpdateSeqRef = useRef<number>(0);
+
+  const handleActiveShiftChange = useCallback((nextShift: ShiftRecord | null): void => {
+    shiftUpdateSeqRef.current += 1;
+    setActiveShift(nextShift);
+  }, []);
 
   const offlineSync = useOfflineSync({
     enabled: Boolean(user) && !needsReauth,
-    onActiveShiftSynced: useCallback((syncedShift: ShiftRecord | null) => {
-      if (syncedShift) {
-        setActiveShift(syncedShift);
-        void offlineDb.local_active_shift.put({ key: 'current', shift: syncedShift });
-      }
-    }, []),
+    onActiveShiftSynced: useCallback(
+      (syncedShift: ShiftRecord | null) => {
+        if (syncedShift) {
+          handleActiveShiftChange(syncedShift);
+          void offlineDb.local_active_shift.put({ key: 'current', shift: syncedShift });
+        }
+      },
+      [handleActiveShiftChange]
+    ),
     onAuthError: useCallback(
       (_status: 401 | 403, message: string, code?: string) => {
         if (code === SESSION_REPLACED_CODE) {
@@ -66,16 +157,18 @@ const AuthenticatedWorkspace: React.FC = () => {
 
   const syncActiveShift = useCallback(async () => {
     if (userId === null) {
-      setActiveShift(null);
+      handleActiveShiftChange(null);
       return;
     }
+
+    const startSeq = shiftUpdateSeqRef.current;
 
     const loadCachedShift = async (): Promise<void> => {
       const cached = await offlineDb.local_active_shift.get('current');
       if (cached && cached.shift.user_id === userId) {
-        setActiveShift(cached.shift);
+        handleActiveShiftChange(cached.shift);
       } else {
-        setActiveShift(null);
+        handleActiveShiftChange(null);
       }
     };
 
@@ -86,7 +179,10 @@ const AuthenticatedWorkspace: React.FC = () => {
 
     try {
       const data = await api.shifts.list({ active_only: true });
-      setActiveShift(data.activeShift);
+      if (shiftUpdateSeqRef.current !== startSeq && data.activeShift === null) {
+        return;
+      }
+      handleActiveShiftChange(data.activeShift);
       if (data.activeShift) {
         await offlineDb.local_active_shift.put({ key: 'current', shift: data.activeShift });
       } else {
@@ -105,11 +201,39 @@ const AuthenticatedWorkspace: React.FC = () => {
         await loadCachedShift();
       }
     }
-  }, [userId, needsReauth]);
+  }, [userId, needsReauth, handleActiveShiftChange]);
 
   useEffect(() => {
     void syncActiveShift();
   }, [syncActiveShift]);
+
+  const handleExitKioskToSettings = useCallback((): void => {
+    setDispenserConfig(loadDispenserConfig());
+    setIsKioskScreenActive(false);
+    setSettingsInitialTab('dispenser');
+    setActiveNav('settings');
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/dispenser')) {
+      window.history.replaceState(window.history.state, '', '/');
+    }
+  }, []);
+
+  const handleOpenDispenserKiosk = useCallback((): void => {
+    setDispenserConfig(loadDispenserConfig());
+    setIsKioskScreenActive(true);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/dispenser') {
+      window.history.replaceState(window.history.state, '', '/dispenser');
+    }
+  }, []);
+
+  const handleSelectNav = useCallback(
+    (nextNav: NavSection): void => {
+      if (nextNav !== 'settings' || activeNav !== 'settings') {
+        setSettingsInitialTab('vehicles');
+      }
+      setActiveNav(nextNav);
+    },
+    [activeNav]
+  );
 
   const handleParkedFilterChange = useCallback((nextFilter: 'all' | 'overnight'): void => {
     setPosParkedFilter(nextFilter);
@@ -156,6 +280,34 @@ const AuthenticatedWorkspace: React.FC = () => {
     return <LoginPage />;
   }
 
+  if (isKioskScreenActive) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        {needsReauth && (
+          <ReauthAlertBanner
+            username={user.username}
+            syncAuthWarning={syncAuthWarning}
+            reauthPassword={reauthPassword}
+            reauthError={reauthError}
+            isReauthenticating={isReauthenticating}
+            onPasswordChange={setReauthPassword}
+            onSubmit={(e) => void handleReauthSubmit(e)}
+            className="m-3 mb-0"
+          />
+        )}
+        <DispenserKioskPage
+          user={user}
+          activeShift={activeShift}
+          isOnline={offlineSync.isOnline}
+          pendingSyncCount={offlineSync.pendingCount}
+          onActiveShiftChange={handleActiveShiftChange}
+          onQueueChanged={offlineSync.refreshQueueCount}
+          onExitToSettings={handleExitKioskToSettings}
+        />
+      </div>
+    );
+  }
+
   return (
     <AppShell
       user={user}
@@ -168,59 +320,39 @@ const AuthenticatedWorkspace: React.FC = () => {
       retryCount={offlineSync.retryCount}
       syncError={offlineSync.syncError}
       onManualSync={() => void offlineSync.syncNow()}
-      onSelectNav={setActiveNav}
+      onSelectNav={handleSelectNav}
       onLogout={logout}
     >
-      {needsReauth && (
-        <div
-          role="alert"
-          className="mb-5 p-4 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F] space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-start gap-2.5 text-sm font-semibold">
-              <Lock className="w-5 h-5 shrink-0 text-[#D97706] mt-0.5" />
-              <div>
-                <p>
-                  {syncAuthWarning
-                    ? 'Sesi login habis — Login ulang diperlukan untuk sinkronisasi'
-                    : 'Koneksi kembali online — Autentikasi ulang diperlukan untuk sinkronisasi'}
-                </p>
-                <p className="text-xs font-medium text-[#92400E] mt-0.5">
-                  {syncAuthWarning ??
-                    `Anda masuk menggunakan sesi offline (${user.username}). Masukkan password untuk memperbarui token JWT sebelum mengirim antrean ke server.`}
-                  {' '}Antrean transaksi tetap tersimpan aman di perangkat.
-                </p>
-              </div>
-            </div>
-
-            <form
-              className="flex flex-wrap items-center gap-2 w-full sm:w-auto"
-              onSubmit={(e) => void handleReauthSubmit(e)}
-            >
-              <input
-                type="password"
-                value={reauthPassword}
-                onChange={(e) => setReauthPassword(e.target.value)}
-                placeholder="Password akun..."
-                aria-label="Password untuk autentikasi ulang"
-                className="min-h-[40px] flex-1 sm:w-48 px-3 rounded-lg border border-[#D97706]/50 bg-[#FFFFFF] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
-              />
-              <button
-                type="submit"
-                disabled={isReauthenticating}
-                className="min-h-[40px] px-4 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-bold transition-colors disabled:opacity-60"
-              >
-                {isReauthenticating ? 'Memverifikasi...' : 'Sinkronkan Sesi'}
-              </button>
-            </form>
+      {dispenserConfig.deviceMode === 'DISPENSER' && (
+        <div className="mb-5 p-3.5 sm:p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-sm text-[#1E3A8A]">
+            <Ticket className="w-4 h-4 text-[#2563EB] shrink-0" />
+            <span>
+              Perangkat ini dalam <strong>Mode Dispenser Mandiri</strong>. Kembali ke layar penuh
+              Kiosk setelah selesai mengubah pengaturan.
+            </span>
           </div>
-
-          {reauthError && (
-            <p className="text-xs font-bold text-[#991B1B] bg-[#FEF2F2] border border-[#DC2626]/40 rounded px-3 py-2">
-              {reauthError}
-            </p>
-          )}
+          <button
+            type="button"
+            onClick={handleOpenDispenserKiosk}
+            className="min-h-[40px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors shrink-0"
+          >
+            <Maximize2 className="w-4 h-4" />
+            <span>Kembali ke Layar Kiosk Dispenser</span>
+          </button>
         </div>
+      )}
+
+      {needsReauth && (
+        <ReauthAlertBanner
+          username={user.username}
+          syncAuthWarning={syncAuthWarning}
+          reauthPassword={reauthPassword}
+          reauthError={reauthError}
+          isReauthenticating={isReauthenticating}
+          onPasswordChange={setReauthPassword}
+          onSubmit={(e) => void handleReauthSubmit(e)}
+        />
       )}
 
       {activeNav === 'pos' && (
@@ -231,27 +363,34 @@ const AuthenticatedWorkspace: React.FC = () => {
           initialParkedFilter={posParkedFilter}
           onParkedFilterChange={handleParkedFilterChange}
           onQueueChanged={offlineSync.refreshQueueCount}
-          onActiveShiftChange={setActiveShift}
-          onGoToShifts={() => setActiveNav('shifts')}
+          onActiveShiftChange={handleActiveShiftChange}
+          onGoToShifts={() => handleSelectNav('shifts')}
         />
       )}
       {activeNav === 'shifts' && (
         <ShiftsPage
           user={user}
-          onActiveShiftChange={setActiveShift}
+          onActiveShiftChange={handleActiveShiftChange}
           onQueueChanged={offlineSync.refreshQueueCount}
           onOpenAuditLog={(shiftId) => {
             setAuditShiftId(shiftId ?? null);
             setReportsTab('audit');
-            setActiveNav('reports');
+            handleSelectNav('reports');
           }}
           onOpenPosOvernight={() => {
             handleParkedFilterChange('overnight');
-            setActiveNav('pos');
+            handleSelectNav('pos');
           }}
         />
       )}
-      {activeNav === 'settings' && <SettingsPage userRole={user.role} />}
+      {activeNav === 'settings' && (
+        <SettingsPage
+          userRole={user.role}
+          initialTab={settingsInitialTab}
+          onDispenserConfigChanged={(cfg) => setDispenserConfig(cfg)}
+          onOpenDispenserKiosk={handleOpenDispenserKiosk}
+        />
+      )}
       {activeNav === 'reports' && (
         <ReportsPage
           userRole={user.role}
