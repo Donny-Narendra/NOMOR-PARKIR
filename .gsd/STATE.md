@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-05T09:53:00+07:00
+updated: 2026-12-10T15:25:00+07:00
 ---
 
 # Project State
@@ -7,17 +7,18 @@ updated: 2026-12-05T09:53:00+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 13 - Ringkasan Tutup Shift 1-Klik ke WhatsApp
-**Status:** Complete (All 2 plans executed; unit tests, typecheck & build verified)
-**Plan:** 13.1 - 13.2 completed (`.gsd/phases/13/SUMMARY.md`)
+**Phase:** 14 - Hybrid Entry System: Mode Push Button Dispenser (Opsi A & B), QR Code 6 Digit, & Kiosk Safeguards
+**Status:** Planned (Ready to Execute — 5 atomic plans across 4 waves)
+**Plan:** 14.1 – 14.5 created (`.gsd/phases/14/14-1-PLAN.md` – `14-5-PLAN.md`)
 
 ## Last Action
 
-Phase 13 selesai dieksekusi: helper murni `src/utils/whatsappShiftRecap.ts`, unit test `tests/whatsappShiftRecap.test.ts` (4/4 pass), serta integrasi tombol **Rekap WA**, **Salin Teks**, dan tombol cepat **Bagikan Rekap ke WhatsApp** pasca-verifikasi di `src/pages/ShiftsPage.tsx` (zero extra D1 query, tanpa migrasi SQL, 0 tipe `any`).
+Phase 14 ditambahkan ke `.gsd/ROADMAP.md` dan seluruh 5 rencana eksekusi atomik (`14-1-PLAN.md` hingga `14-5-PLAN.md`) telah disusun berdasarkan audit skema migrasi (`0001`–`0007`), API D1, printer thermal, dan UI yang ada.
 
 ## Next Steps
 
-1. Jalankan `/verify 13` untuk verifikasi browser interaktif (Desktop & Mobile `390px`: klik **Rekap WA** menuju `https://wa.me/?text=...` dan klik **Salin Teks** + toast clipboard).
+1. Jalankan `/execute 14` untuk mengeksekusi Wave 1 (`14.1`), Wave 2 (`14.2` & `14.3`), Wave 3 (`14.4`), dan Wave 4 (`14.5`).
+2. Setelah eksekusi selesai, jalankan `/verify 14` untuk memverifikasi typecheck, build, migrasi & API D1 lokal, unit test ESC/POS QR Code, serta uji Kiosk Dispenser di browser.
 
 ## Active Decisions
 
