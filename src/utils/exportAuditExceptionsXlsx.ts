@@ -1,5 +1,22 @@
 import * as XLSX from 'xlsx';
-import type { ExceptionAuditLogItem, ExceptionAuditSummary } from '../types/domain';
+import type {
+  ExceptionActionType,
+  ExceptionAuditLogItem,
+  ExceptionAuditSummary,
+} from '../types/domain';
+
+function formatActionTypeLabel(actionType: ExceptionActionType): string {
+  switch (actionType) {
+    case 'CANCELLED':
+      return 'BATAL';
+    case 'VIP':
+      return 'VIP';
+    case 'LOST_TICKET':
+      return 'KARCIS HILANG';
+    case 'DOWNGRADE':
+      return 'TURUN KATEGORI';
+  }
+}
 
 function formatWibDateTime(iso: string | null): string {
   if (!iso) return '-';
@@ -34,13 +51,23 @@ export function exportAuditExceptionsXlsx(
       Potensi_Nominal_Rp: summary.vip_amount,
     },
     {
+      Kategori: 'Total Karcis Hilang (LOST_TICKET)',
+      Jumlah_Unit: summary.lost_ticket_count ?? 0,
+      Potensi_Nominal_Rp: summary.lost_ticket_amount ?? 0,
+    },
+    {
+      Kategori: 'Total Turun Kategori (DOWNGRADE)',
+      Jumlah_Unit: summary.downgrade_count ?? 0,
+      Potensi_Nominal_Rp: summary.downgrade_amount ?? 0,
+    },
+    {
       Kategori: 'Menunggu Persetujuan Pengawas',
       Jumlah_Unit: summary.pending_review_count,
       Potensi_Nominal_Rp: 0,
     },
   ];
   const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-  wsSummary['!cols'] = [{ wch: 32 }, { wch: 14 }, { wch: 22 }];
+  wsSummary['!cols'] = [{ wch: 36 }, { wch: 14 }, { wch: 22 }];
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan Audit');
 
   const detailRows: Array<Record<string, string | number>> = items.map((item) => ({
@@ -48,7 +75,7 @@ export function exportAuditExceptionsXlsx(
     No_Karcis: item.ticket_number,
     Plat_Nomor: item.plate_number,
     Jenis_Kendaraan: item.vehicle_type_name,
-    Jenis_Pengecualian: item.action_type === 'CANCELLED' ? 'BATAL' : 'VIP',
+    Jenis_Pengecualian: formatActionTypeLabel(item.action_type),
     Alasan: item.reason_category,
     Catatan: item.reason_notes ?? '-',
     Petugas: item.actor_name,
@@ -77,5 +104,5 @@ export function exportAuditExceptionsXlsx(
   ];
   XLSX.utils.book_append_sheet(wb, wsDetails, 'Log Audit');
 
-  XLSX.writeFile(wb, `audit-pembatalan-vip-${billingMonth}.xlsx`);
+  XLSX.writeFile(wb, `log-audit-pengecualian-${billingMonth}.xlsx`);
 }

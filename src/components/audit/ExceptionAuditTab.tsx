@@ -45,6 +45,34 @@ function formatDateTimeShort(iso: string | null): string {
   })} WIB`;
 }
 
+function getActionBadge(actionType: ExceptionActionType): {
+  label: string;
+  className: string;
+} {
+  switch (actionType) {
+    case 'CANCELLED':
+      return {
+        label: 'BATAL',
+        className: 'bg-[#FEF2F2] text-[#DC2626] border-[#DC2626]/30',
+      };
+    case 'VIP':
+      return {
+        label: 'VIP',
+        className: 'bg-[#F5F3FF] text-[#7C3AED] border-[#7C3AED]/30',
+      };
+    case 'LOST_TICKET':
+      return {
+        label: 'KARCIS HILANG',
+        className: 'bg-[#FFFBEB] text-[#B45309] border-[#D97706]/40',
+      };
+    case 'DOWNGRADE':
+      return {
+        label: 'TURUN KATEGORI',
+        className: 'bg-[#FFF7ED] text-[#C2410C] border-[#EA580C]/40',
+      };
+  }
+}
+
 function getReviewBadge(status: ExceptionReviewStatus): { label: string; className: string } {
   switch (status) {
     case 'APPROVED':
@@ -88,6 +116,10 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
     vip_count: 0,
     vip_amount: 0,
     pending_review_count: 0,
+    lost_ticket_count: 0,
+    lost_ticket_amount: 0,
+    downgrade_count: 0,
+    downgrade_amount: 0,
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -157,6 +189,10 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
   };
 
   const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_LIMIT));
+  const lostTicketCount = summary.lost_ticket_count ?? 0;
+  const lostTicketAmount = summary.lost_ticket_amount ?? 0;
+  const downgradeCount = summary.downgrade_count ?? 0;
+  const downgradeAmount = summary.downgrade_amount ?? 0;
 
   return (
     <div className="space-y-6">
@@ -213,6 +249,42 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
         </div>
       </div>
 
+      {(lostTicketCount > 0 || downgradeCount > 0) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {lostTicketCount > 0 && (
+            <div className="bg-[#FFFBEB] border border-[#D97706]/30 rounded-lg px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#B45309] uppercase tracking-wider">
+                  Karcis Hilang
+                </p>
+                <p className="font-mono-tabular text-xs text-[#92400E] mt-0.5">
+                  {lostTicketCount} Kejadian LOST_TICKET
+                </p>
+              </div>
+              <p className="font-mono-tabular text-sm sm:text-base font-extrabold text-[#B45309] whitespace-nowrap">
+                {formatRupiah(lostTicketAmount)}
+              </p>
+            </div>
+          )}
+
+          {downgradeCount > 0 && (
+            <div className="bg-[#FFF7ED] border border-[#EA580C]/30 rounded-lg px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#C2410C] uppercase tracking-wider">
+                  Turun Kategori
+                </p>
+                <p className="font-mono-tabular text-xs text-[#9A3412] mt-0.5">
+                  {downgradeCount} Kejadian DOWNGRADE
+                </p>
+              </div>
+              <p className="font-mono-tabular text-sm sm:text-base font-extrabold text-[#C2410C] whitespace-nowrap">
+                {formatRupiah(downgradeAmount)}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filter Bar & Export Excel */}
       <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -225,7 +297,7 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
                 setPage(1);
               }}
               aria-label="Filter bulan audit"
-              className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] text-sm font-mono-tabular text-[#0F172A] bg-[#FFFFFF]"
+              className="min-h-[44px] w-full sm:w-auto max-w-full px-3 rounded-lg border border-[#E2E8F0] text-sm font-mono-tabular text-[#0F172A] bg-[#FFFFFF]"
             />
             <select
               value={actionType}
@@ -234,11 +306,13 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
                 setPage(1);
               }}
               aria-label="Filter jenis pengecualian"
-              className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] text-sm text-[#0F172A] bg-[#FFFFFF]"
+              className="min-h-[44px] w-full sm:w-auto max-w-full px-3 rounded-lg border border-[#E2E8F0] text-sm text-[#0F172A] bg-[#FFFFFF]"
             >
-              <option value="ALL">Semua Jenis (Batal &amp; VIP)</option>
-              <option value="CANCELLED">Dibatalkan (CANCELLED)</option>
+              <option value="ALL">Semua Jenis Pengecualian</option>
+              <option value="CANCELLED">Dibatalkan (BATAL)</option>
               <option value="VIP">Gratis / VIP</option>
+              <option value="LOST_TICKET">Karcis Hilang</option>
+              <option value="DOWNGRADE">Turun Kategori</option>
             </select>
             <select
               value={reviewStatus}
@@ -247,7 +321,7 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
                 setPage(1);
               }}
               aria-label="Filter status review"
-              className="min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] text-sm text-[#0F172A] bg-[#FFFFFF]"
+              className="min-h-[44px] w-full sm:w-auto max-w-full px-3 rounded-lg border border-[#E2E8F0] text-sm text-[#0F172A] bg-[#FFFFFF]"
             >
               <option value="ALL">Semua Status Review</option>
               <option value="PENDING_REVIEW">Menunggu Review</option>
@@ -303,22 +377,18 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
           ) : (
             items.map((item) => {
               const reviewBadge = getReviewBadge(item.review_status);
-              const isCancelled = item.action_type === 'CANCELLED';
+              const actionBadge = getActionBadge(item.action_type);
               return (
                 <div key={item.id} className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                            isCancelled
-                              ? 'bg-[#FEF2F2] text-[#DC2626] border-[#DC2626]/30'
-                              : 'bg-[#F3E8FF] text-[#7C3AED] border-[#7C3AED]/30'
-                          }`}
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${actionBadge.className}`}
                         >
-                          {isCancelled ? 'BATAL' : 'VIP'}
+                          {actionBadge.label}
                         </span>
-                        <span className="font-mono-tabular font-extrabold text-sm text-[#0F172A]">
+                        <span className="font-mono-tabular font-extrabold text-sm text-[#0F172A] truncate">
                           {item.plate_number}
                         </span>
                       </div>
@@ -411,7 +481,7 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
               ) : (
                 items.map((item) => {
                   const reviewBadge = getReviewBadge(item.review_status);
-                  const isCancelled = item.action_type === 'CANCELLED';
+                  const actionBadge = getActionBadge(item.action_type);
                   return (
                     <tr key={item.id} className="hover:bg-[#F8FAFC]/80 transition-colors">
                       <td className="py-3 px-4 font-mono-tabular text-xs text-[#475569] whitespace-nowrap">
@@ -425,15 +495,11 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
                           {item.ticket_number} • {item.vehicle_type_name}
                         </div>
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                            isCancelled
-                              ? 'bg-[#FEF2F2] text-[#DC2626] border-[#DC2626]/30'
-                              : 'bg-[#F3E8FF] text-[#7C3AED] border-[#7C3AED]/30'
-                          }`}
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${actionBadge.className}`}
                         >
-                          {isCancelled ? 'BATAL' : 'VIP'}
+                          {actionBadge.label}
                         </span>
                       </td>
                       <td className="py-3 px-4 max-w-xs">

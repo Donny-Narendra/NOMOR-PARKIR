@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Edit3, Plus, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Edit3, Plus, Save, ShieldAlert, X } from 'lucide-react';
 import { api, ApiClientError } from '../../lib/api';
 import { cacheVehiclesToIndexedDb, upsertCachedVehicle } from '../../lib/vehicleCache';
 import type { UserRole, VehicleType } from '../../types/domain';
+import {
+  loadCachedLostTicketFine,
+  MAX_LOST_TICKET_FINE,
+  saveCachedLostTicketFine,
+} from '../../utils/dispenserConfig';
 
 interface VehicleRatesTabProps {
   userRole: UserRole;
@@ -38,6 +43,14 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
+  // Kartu Denda Karcis Hilang (khusus ADMIN)
+  const [lostTicketFineInput, setLostTicketFineInput] = useState<string>(() =>
+    String(loadCachedLostTicketFine())
+  );
+  const [isLoadingFine, setIsLoadingFine] = useState<boolean>(isAdmin);
+  const [isSavingFine, setIsSavingFine] = useState<boolean>(false);
+  const [fineFeedback, setFineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
   const loadVehicles = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
@@ -57,6 +70,85 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
   useEffect(() => {
     void loadVehicles();
   }, [loadVehicles]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setIsLoadingFine(false);
+      return;
+    }
+
+    let active = true;
+    const loadFineSetting = async (): Promise<void> => {
+      setIsLoadingFine(true);
+      try {
+        const res = await api.settings.get();
+        saveCachedLostTicketFine(res.lost_ticket_fine);
+        if (active) {
+          setLostTicketFineInput(String(res.lost_ticket_fine));
+        }
+      } catch {
+        if (active) {
+          setLostTicketFineInput(String(loadCachedLostTicketFine()));
+        }
+      } finally {
+        if (active) {
+          setIsLoadingFine(false);
+        }
+      }
+    };
+
+    void loadFineSetting();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const handleSaveLostTicketFine = async (
+    e: React.FormEvent<HTMLFormElement>
+  ): Promise<void> => {
+    e.preventDefault();
+    if (!isAdmin) return;
+
+    setFineFeedback(null);
+    const trimmed = lostTicketFineInput.trim();
+    const parsedFine = trimmed === '' ? 0 : Number(trimmed);
+
+    if (
+      !Number.isInteger(parsedFine) ||
+      parsedFine < 0 ||
+      parsedFine > MAX_LOST_TICKET_FINE
+    ) {
+      setFineFeedback({
+        ok: false,
+        text: 'Nominal denda harus berupa bilangan bulat antara Rp 0 hingga Rp 10.000.000.',
+      });
+      return;
+    }
+
+    setIsSavingFine(true);
+    try {
+      const updated = await api.settings.update({ lost_ticket_fine: parsedFine });
+      saveCachedLostTicketFine(updated.lost_ticket_fine);
+      setLostTicketFineInput(String(updated.lost_ticket_fine));
+      setFineFeedback({
+        ok: true,
+        text:
+          updated.lost_ticket_fine > 0
+            ? `Tarif denda karcis hilang disimpan: ${formatRupiah(updated.lost_ticket_fine)}.`
+            : 'Tarif denda karcis hilang diset ke Rp 0 (tanpa denda tambahan).',
+      });
+    } catch (err) {
+      setFineFeedback({
+        ok: false,
+        text:
+          err instanceof ApiClientError
+            ? err.message
+            : 'Gagal menyimpan tarif denda karcis hilang.',
+      });
+    } finally {
+      setIsSavingFine(false);
+    }
+  };
 
   const openCreateModal = (): void => {
     setEditingVehicle(null);
@@ -148,7 +240,8 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
   };
 
   return (
-    <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
+    <div className="space-y-6 min-w-0">
+      <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
       {/* Header Section */}
       <div className="px-6 py-5 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -431,5 +524,81 @@ export const VehicleRatesTab: React.FC<VehicleRatesTabProps> = ({ userRole }) =>
         </div>
       )}
     </section>
+
+      {/* Kartu Ringkas: Tarif Denda Karcis Hilang (Khusus ADMIN) */}
+      {isAdmin && (
+        <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg p-4 sm:p-6">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#FFFBEB] border border-[#D97706]/30 flex items-center justify-center text-[#B45309] shrink-0">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-headline text-base font-bold text-[#0F172A]">
+                Tarif Denda Karcis Hilang (Rp)
+              </h3>
+              <p className="text-xs sm:text-sm text-[#475569] mt-0.5">
+                Denda tambahan global saat petugas memproses karcis hilang setelah verifikasi STNK &amp; KTP/SIM.
+              </p>
+            </div>
+          </div>
+
+          {fineFeedback && (
+            <div
+              className={`mt-4 p-3 rounded-lg border text-xs sm:text-sm font-medium flex items-center gap-2 ${
+                fineFeedback.ok
+                  ? 'border-[#16A34A]/30 bg-[#F0FDF4] text-[#15803D]'
+                  : 'border-[#DC2626]/30 bg-[#FEF2F2] text-[#991B1B]'
+              }`}
+            >
+              {fineFeedback.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{fineFeedback.text}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => void handleSaveLostTicketFine(e)}
+            className="mt-4 flex flex-col sm:flex-row sm:items-end gap-3"
+          >
+            <div className="flex-1 min-w-0 sm:max-w-xs">
+              <label
+                htmlFor="lost-ticket-fine-rate-tab"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#475569] mb-1.5"
+              >
+                Nominal Denda (Rp)
+              </label>
+              <input
+                id="lost-ticket-fine-rate-tab"
+                type="number"
+                min={0}
+                max={MAX_LOST_TICKET_FINE}
+                step={1000}
+                inputMode="numeric"
+                disabled={isLoadingFine || isSavingFine}
+                value={lostTicketFineInput}
+                onChange={(e) => {
+                  setLostTicketFineInput(e.target.value);
+                  setFineFeedback(null);
+                }}
+                placeholder="0"
+                className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#E2E8F0] font-mono-tabular text-sm font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB] disabled:bg-[#F8FAFC]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoadingFine || isSavingFine}
+              className="w-full sm:w-auto min-h-[44px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSavingFine ? 'Menyimpan...' : 'Simpan'}</span>
+            </button>
+          </form>
+        </section>
+      )}
+    </div>
   );
 };
