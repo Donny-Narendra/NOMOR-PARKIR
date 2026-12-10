@@ -311,5 +311,34 @@ Before "Done"    → Empirical proof captured
 
 ---
 
+## Cloudflare D1 & Edge Resource Efficiency Rules
+
+All Cloudflare Workers / Pages Functions and SPA code interacting with Cloudflare D1 MUST obey these 5 permanent rules to prevent quota exhaustion (Rows Written, Rows Read, and Query Count):
+
+1. **Zero Periodic Writes**:
+   - Heartbeat endpoints (`/api/auth/heartbeat`, `/api/auth/me`) and auth middleware (`_lib/auth-middleware.ts`) MUST be 100% read-only (`SELECT` by primary key only). Never execute `UPDATE` (e.g. `last_seen_at`, `last_heartbeat_at`) on polling or regular requests.
+   - Session state columns (`active_session_id`, `last_login_at`, etc.) MUST only be written 1x on Login and 1x on Logout.
+   - Any frontend session polling MUST use an interval `>= 60_000` ms (`120_000` ms recommended), run only while `document.visibilityState === 'visible'`, and enforce a route-change check cooldown of `>= 15_000` ms.
+   - Temporary drafts/carts MUST stay in React state / `localStorage` / IndexedDB and only write to D1 on explicit user submit.
+
+2. **Dirty-Check Bulk Updates**:
+   - Every bulk or conditional `UPDATE` MUST include a `WHERE` clause comparing old vs. new column values (e.g. `WHERE id = ? AND (COALESCE(col, '') != COALESCE(?, '') OR ...)`), and skip the query entirely in application code when values are unchanged, so D1 does not bill row writes for identical data.
+
+3. **Atomic Batching & True Upserts**:
+   - `INSERT OR REPLACE` is FORBIDDEN (triggers delete + insert = 2x row writes and breaks foreign keys). Always use `INSERT INTO ... ON CONFLICT(...) DO UPDATE SET ... WHERE ...` with a dirty-check `WHERE` clause.
+   - Multi-row mutations MUST use `env.<BINDING>.batch([...])` with safe chunking (`<= 25–40` statements per batch) to stay safely under D1's 100 bind-parameter per-query limit.
+
+4. **Local-First Caching, Pagination, & Anti N+1**:
+   - High-frequency lookup / POS screens MUST load active catalog/parked datasets once into memory / IndexedDB / versioned `localStorage` and perform search/scan 100% locally in the browser (0 D1 queries per keystroke), syncing local state post-transaction with a manual Refresh button.
+   - Admin/management tables MUST use server-side pagination (`LIMIT ? OFFSET ?`) paired with lightweight `SELECT COUNT(*)` queries and input search debounce `>= 400ms`.
+   - Zero N+1 loops and zero correlated subqueries per row in backend endpoints — use single `JOIN`s, batched `IN (...) GROUP BY` queries, or `env.<BINDING>.batch([...])`. Deduplicate startup requests (e.g. `?active_only=1` when only the active record is needed).
+
+5. **Index Discipline & Local Isolation**:
+   - Index date/period filter columns (`billing_month`, `entry_time`, `created_at`, `opened_at`), frequently joined foreign keys (`exit_shift_id`, `shift_id`), and unique lookup columns (`username`, `transaction_id`).
+   - Avoid standalone indexes on low-cardinality boolean/status columns (`is_active`, standalone `status`, standalone `review_status`) and drop redundant single-column indexes already covered by composite index prefixes to prevent index write amplification.
+   - Keep D1 binding names consistent with `wrangler.toml` (`DB`) and ALWAYS target `--local` for development and migration testing (`wrangler d1 migrations apply <db> --local`). Never run `--remote` without explicit user approval.
+
+---
+
 *GSD Methodology — Model-Agnostic Edition*
 *Reference implementation for multi-LLM environments*
