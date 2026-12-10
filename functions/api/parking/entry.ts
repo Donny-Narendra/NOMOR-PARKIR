@@ -1,4 +1,5 @@
 import type {
+  EntrySource,
   ParkingEntryPayload,
   ParkingTransaction,
   VehicleType,
@@ -23,10 +24,14 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return errorResponse('Payload JSON tidak valid.', 400);
   }
 
-  const plateNumber =
-    typeof body.plate_number === 'string' ? body.plate_number.trim().toUpperCase() : '';
-  const vehicleTypeId =
-    typeof body.vehicle_type_id === 'number' ? Math.trunc(body.vehicle_type_id) : Number.NaN;
+  let entrySource: EntrySource = 'STAFF';
+  if (body.entry_source !== undefined) {
+    if (body.entry_source !== 'STAFF' && body.entry_source !== 'DISPENSER') {
+      return errorResponse('entry_source harus STAFF atau DISPENSER.', 400);
+    }
+    entrySource = body.entry_source;
+  }
+
   const rawDevicePrefix =
     typeof body.device_prefix === 'string' ? body.device_prefix.trim() : undefined;
 
@@ -35,12 +40,48 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   }
   const devicePrefix = rawDevicePrefix ?? '11';
 
-  if (!plateNumber || plateNumber.length < 2 || plateNumber.length > 20) {
-    return errorResponse('Plat nomor kendaraan wajib diisi (2–20 karakter).', 400);
-  }
+  let plateNumber: string | null = null;
+  let vehicleTypeId: number | null = null;
 
-  if (!Number.isFinite(vehicleTypeId) || vehicleTypeId <= 0) {
-    return errorResponse('Jenis kendaraan tidak valid.', 400);
+  if (entrySource === 'STAFF') {
+    const normalizedPlate =
+      typeof body.plate_number === 'string' ? body.plate_number.trim().toUpperCase() : '';
+    const parsedVehicleId =
+      typeof body.vehicle_type_id === 'number' ? Math.trunc(body.vehicle_type_id) : Number.NaN;
+
+    if (!normalizedPlate || normalizedPlate.length < 2 || normalizedPlate.length > 20) {
+      return errorResponse('Plat nomor kendaraan wajib diisi (2–20 karakter).', 400);
+    }
+
+    if (!Number.isFinite(parsedVehicleId) || parsedVehicleId <= 0) {
+      return errorResponse('Jenis kendaraan tidak valid.', 400);
+    }
+
+    plateNumber = normalizedPlate;
+    vehicleTypeId = parsedVehicleId;
+  } else {
+    if (body.plate_number !== undefined && body.plate_number !== null) {
+      if (typeof body.plate_number !== 'string') {
+        return errorResponse('Plat nomor kendaraan harus berupa teks atau null.', 400);
+      }
+      const trimmedPlate = body.plate_number.trim().toUpperCase();
+      if (trimmedPlate.length > 20) {
+        return errorResponse('Plat nomor kendaraan maksimal 20 karakter.', 400);
+      }
+      plateNumber = trimmedPlate.length > 0 ? trimmedPlate : null;
+    }
+
+    if (body.vehicle_type_id !== undefined && body.vehicle_type_id !== null) {
+      if (
+        typeof body.vehicle_type_id !== 'number' ||
+        !Number.isFinite(body.vehicle_type_id) ||
+        !Number.isInteger(body.vehicle_type_id) ||
+        body.vehicle_type_id <= 0
+      ) {
+        return errorResponse('Jenis kendaraan tidak valid.', 400);
+      }
+      vehicleTypeId = body.vehicle_type_id;
+    }
   }
 
   const openShift = await context.env.DB.prepare(
@@ -56,14 +97,18 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     );
   }
 
-  const vehicle = await context.env.DB.prepare(
-    'SELECT id, name, flat_rate, shortcut_key, is_active FROM vehicle_types WHERE id = ? AND is_active = 1 LIMIT 1'
-  )
-    .bind(vehicleTypeId)
-    .first<VehicleType>();
+  let vehicle: VehicleType | null = null;
+  if (vehicleTypeId !== null) {
+    const foundVehicle = await context.env.DB.prepare(
+      'SELECT id, name, flat_rate, shortcut_key, is_active FROM vehicle_types WHERE id = ? AND is_active = 1 LIMIT 1'
+    )
+      .bind(vehicleTypeId)
+      .first<VehicleType>();
 
-  if (!vehicle) {
-    return errorResponse('Jenis kendaraan tidak ditemukan atau sedang nonaktif.', 400);
+    if (!foundVehicle) {
+      return errorResponse('Jenis kendaraan tidak ditemukan atau sedang nonaktif.', 400);
+    }
+    vehicle = foundVehicle;
   }
 
   const now = new Date();
@@ -86,20 +131,23 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const txId =
     typeof body.id === 'string' && UUID_V4_REGEX.test(body.id) ? body.id : crypto.randomUUID();
 
+  const resolvedRate = vehicle ? vehicle.flat_rate : 0;
+
   await context.env.DB.prepare(
     `INSERT INTO parking_transactions (
-       id, ticket_number, plate_number, vehicle_type_id,
+       id, ticket_number, plate_number, vehicle_type_id, entry_source,
        entry_time, entry_shift_id, status, amount, is_vip, billing_month, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
   )
     .bind(
       txId,
       ticketNumber,
       plateNumber,
-      vehicle.id,
+      vehicle ? vehicle.id : null,
+      entrySource,
       entryTime,
       openShift.id,
-      vehicle.flat_rate,
+      resolvedRate,
       billingMonth,
       entryTime
     )
@@ -109,17 +157,18 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     id: txId,
     ticket_number: ticketNumber,
     plate_number: plateNumber,
-    vehicle_type_id: vehicle.id,
-    vehicle_name: vehicle.name,
-    flat_rate: vehicle.flat_rate,
-    shortcut_key: vehicle.shortcut_key,
+    vehicle_type_id: vehicle ? vehicle.id : null,
+    vehicle_name: vehicle ? vehicle.name : null,
+    flat_rate: resolvedRate,
+    shortcut_key: vehicle ? vehicle.shortcut_key : null,
+    entry_source: entrySource,
     entry_time: entryTime,
     exit_time: null,
     entry_shift_id: openShift.id,
     exit_shift_id: null,
     status: 'PARKED',
     payment_method: null,
-    amount: vehicle.flat_rate,
+    amount: resolvedRate,
     is_vip: 0,
     vip_reason: null,
     billing_month: billingMonth,

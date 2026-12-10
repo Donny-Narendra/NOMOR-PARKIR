@@ -177,8 +177,9 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
        pt.plate_number,
        pt.vehicle_type_id,
        vt.name AS vehicle_name,
-       vt.flat_rate,
+       COALESCE(vt.flat_rate, pt.amount, 0) AS flat_rate,
        vt.shortcut_key,
+       pt.entry_source,
        pt.entry_time,
        pt.exit_time,
        pt.entry_shift_id,
@@ -191,7 +192,7 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
        pt.billing_month,
        pt.created_at
      FROM parking_transactions pt
-     INNER JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
+     LEFT JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
      WHERE ${whereSql}
      ORDER BY pt.entry_time DESC
      LIMIT ? OFFSET ?`

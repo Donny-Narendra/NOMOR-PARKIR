@@ -12,7 +12,12 @@ function getCurrentBillingMonth(): string {
 }
 
 function isActionType(val: string | null): val is ExceptionActionType {
-  return val === 'CANCELLED' || val === 'VIP';
+  return (
+    val === 'CANCELLED' ||
+    val === 'VIP' ||
+    val === 'LOST_TICKET' ||
+    val === 'DOWNGRADE'
+  );
 }
 
 function isReviewStatus(val: string | null): val is ExceptionReviewStatus {
@@ -50,7 +55,10 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
 
   if (rawActionType !== 'ALL') {
     if (!isActionType(rawActionType)) {
-      return errorResponse('action_type harus ALL, CANCELLED, atau VIP.', 400);
+      return errorResponse(
+        'action_type harus ALL, CANCELLED, VIP, LOST_TICKET, atau DOWNGRADE.',
+        400
+      );
     }
     whereClauses.push('action_type = ?');
     bindings.push(rawActionType);
