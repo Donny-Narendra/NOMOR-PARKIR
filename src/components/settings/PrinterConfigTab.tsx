@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bluetooth,
@@ -27,12 +27,13 @@ import {
   setDevicePrefix,
 } from '../../utils/devicePrefix';
 import { isAndroidDevice } from '../../utils/rawbtPrinter';
+import { buildQrCodeSvgString } from '../../utils/qrCodeSvg';
 import type { PrinterPaperWidth, PrinterPrintMode, ThermalPrinterConfig } from '../../types/domain';
 
 const SAMPLE_TICKET_BASE: Omit<PrintableTicketData, 'ticketNumber'> = {
   plateNumber: 'B 1234 XYZ',
   vehicleName: 'Mobil Pribadi',
-  entryTimeFormatted: '05/12 08.48 WIB',
+  entryTimeFormatted: '10/12/26 08.48 WIB',
   amount: 5000,
 };
 
@@ -56,6 +57,14 @@ export const PrinterConfigTab: React.FC = () => {
     ...SAMPLE_TICKET_BASE,
     ticketNumber: `${activePreviewPrefix}0004`,
   };
+  const previewQrSvg = useMemo(
+    () =>
+      buildQrCodeSvgString(
+        sampleTicket.ticketNumber,
+        config.paperWidth === '80mm' ? 112 : 96
+      ),
+    [sampleTicket.ticketNumber, config.paperWidth]
+  );
 
   const refreshStatus = (): void => {
     setConnStatus(getConnectedPrinterStatus());
@@ -516,6 +525,10 @@ export const PrinterConfigTab: React.FC = () => {
                 >
                   {sampleTicket.ticketNumber}
                 </p>
+                <div
+                  className="mt-2.5 flex justify-center bg-[#FFFFFF]"
+                  dangerouslySetInnerHTML={{ __html: previewQrSvg }}
+                />
               </div>
 
               {/* 3. Blok Detail Kendaraan */}
