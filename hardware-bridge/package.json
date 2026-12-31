@@ -1,0 +1,16 @@
+{
+  "name": "nomor-parkir-hardware-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Local Hardware Bridge & TCP 9100 Printer Simulator for NOMOR-PARKIR",
+  "scripts": {
+    "bridge": "node src/bridge.js",
+    "simulator": "node src/simulator.js",
+    "test": "node --test test/bridge.test.js"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0",
+    "ws": "^8.18.0"
+  }
+}

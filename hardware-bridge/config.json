@@ -1,0 +1,16 @@
+{
+  "bridgePort": 3001,
+  "arduinoPort": "COM3",
+  "arduinoBaudRate": 115200,
+  "autoDetectArduino": true,
+  "reconnectIntervalMs": 3000,
+  "printerMode": "usb",
+  "usbPrinterName": "",
+  "lanPrinterHost": "192.168.1.200",
+  "lanPrinterPort": 9100,
+  "simulatorHost": "127.0.0.1",
+  "simulatorPort": 9100,
+  "printerTimeoutMs": 3000,
+  "siteName": "PARKIR WISATA",
+  "lostTicketFine": 0
+}
