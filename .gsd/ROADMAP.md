@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 16 Planned (4 plans across 3 waves — ready for `/execute 16`)
+> **Current Phase**: Phase 16 Verified (20/20 must-haves)
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -21,7 +21,7 @@
 - [x] **Ringkasan Tutup Shift 1-Klik ke WhatsApp**: Tombol **Rekap WA** (`https://wa.me/?text=...`, tanpa API pihak ketiga, zero extra D1 cost, tanpa migrasi SQL) dan **Salin Teks** pada halaman Manajemen Shift khusus `PENGAWAS` & `ADMIN` untuk shift berstatus `VERIFIED` (serta tombol cepat tepat setelah klik **Verifikasi Shift**), lengkap dengan format Rupiah, selisih kas (`COCOK`/`KURANG`/`LEBIH`), total pendapatan (`Tunai Sistem + QRIS`), audit VIP & Pembatalan, dan responsif di Desktop hingga Mobile Android (`390px`).
 - [x] **Hybrid Entry System (Push Button Dispenser Opsi A & B, QR Code 6 Digit, & Kiosk Safeguards)**: Penggabungan mode **"Karcis dari Petugas"** dan **"Mode Dispenser Mandiri (Push Button)"** dalam satu aplikasi dengan migrasi D1 (`0008_hybrid_dispenser_support.sql`), API masuk & sync hybrid idempoten (`skipped_already_claimed`), pengaturan global denda karcis hilang (`app_settings`), QR Code 6 digit native ESC/POS (`GS ( k`) & offline SVG Browser Print, Tab Pengaturan *"Mode Dispenser & Perangkat"* (`localStorage`, Panel Uji Tombol Keyboard/Gamepad API, Paper Roll Counter), serta layar penuh Kiosk Dispenser (`/dispenser`) dengan Auto-Open Shift `Rp 0`, Release-Required Lock, Cooldown anti-spam, Audio Feedback, Screen Wake Lock, dan 0 API polling.
 - [x] **Hybrid Exit Workspace (Scan QR, Penentuan Kategori, Klaim Dispenser Offline, Karcis Hilang, & Akselerasi Kasir)**: Penyempurnaan Panel Keluar Pos Parkir dan Log Audit agar mendukung karcis Petugas maupun Dispenser Opsi A/B secara cepat dan aman, lengkap dengan scan QR (USB Scanner & kamera `BarcodeDetector` + fallback `jsqr`), penentuan kategori `1`–`4` & anti-downgrade (`DOWNGRADE` audit), tombol pecahan uang cepat + hitung kembalian, kartu QRIS kontras tinggi, klaim darurat dispenser offline (`exit-offline-claim` + sync `OFFLINE_CLAIM`), penanganan karcis hilang + denda (`lost-ticket` + `LOST_TICKET` audit), pembersihan massal karcis dispenser iseng (`bulk-cancel-dispenser`), pengaturan denda di Master Tarif, serta indikator pasif dispenser (zero polling).
-- [ ] **Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)**: Layanan lokal ringan di folder terisolasi `hardware-bridge/` (terpisah penuh dari build Cloudflare Pages) untuk PC loket Windows yang menghubungkan Arduino Nano (`ENTRY_PRESSED`, `OPEN_ENTRY`, `OPEN_EXIT` + auto-detect VID & auto-reconnect) dan Printer Thermal melalui 1 sumber ESC/POS (`src/escpos.js`) dalam 3 mode dapat dipindah instan (`usb` Windows Raw Spooler tanpa Zadig/node-gyp, `lan` TCP Port 9100, dan `simulator` TCP `127.0.0.1:9100`), prinsip fail-safe cetak-baru-buka (HTTP `502` jika cetak gagal), CORS + Private Network Access, serta Panel Uji Meja offline (`public/index.html`).
+- [x] **Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)**: Layanan lokal ringan di folder terisolasi `hardware-bridge/` (terpisah penuh dari build Cloudflare Pages) untuk PC loket Windows yang menghubungkan Arduino Nano (`ENTRY_PRESSED`, `OPEN_ENTRY`, `OPEN_EXIT` + auto-detect VID & auto-reconnect) dan Printer Thermal melalui 1 sumber ESC/POS (`src/escpos.js`) dalam 3 mode dapat dipindah instan (`usb` Windows Raw Spooler tanpa Zadig/node-gyp, `lan` TCP Port 9100, dan `simulator` TCP `127.0.0.1:9100`), prinsip fail-safe cetak-baru-buka (HTTP `502` jika cetak gagal), CORS + Private Network Access, serta Panel Uji Meja offline (`public/index.html`).
 
 ## Phases
 
@@ -189,7 +189,7 @@
 - Uji visual Desktop (`1440px`), Tablet (`768px`), & Mobile Android (`390px`): bebas *horizontal overflow* dan 0 request API saat diam 60 detik
 
 ### Phase 16: Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)
-**Status**: ⬜ Planned (4 plans across 3 waves — ready for `/execute 16`)
+**Status**: ✅ Verified (4/4 plans executed; 20/20 must-haves verified in `.gsd/phases/16/VERIFICATION.md`)
 **Depends on**: Phase 15
 **Objective**: Membangun layanan lokal ringan **Local Hardware Bridge** beserta **Simulator Printer Thermal LAN (TCP Port 9100)** di folder terpisah `hardware-bridge/` untuk PC loket Windows guna menghubungkan **Arduino Nano** (Tombol Arcade `ENTRY_PRESSED` + Relay 2-Channel `OPEN_ENTRY` / `OPEN_EXIT`) dan **Printer Thermal** ke aplikasi web **NOMOR-PARKIR** (`https://nomor-parkir.pages.dev`). Mendukung cetak raw ESC/POS langsung ke Printer Thermal USB Windows (tanpa dialog print, tanpa Zadig, tanpa kompilasi C++ `node-gyp`), migrasi instan ke Printer Thermal LAN (TCP Port 9100) via `config.json` atau Panel Uji Meja tanpa ubah kode, serta Simulator Printer LAN (`127.0.0.1:9100`) untuk uji tanpa kertas dan uji fail-safe, dengan isolasi penuh dari build utama Cloudflare Pages.
 **Deliverables**:

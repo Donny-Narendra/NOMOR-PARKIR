@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-31T18:40:00+07:00
+updated: 2026-12-31T18:58:00+07:00
 ---
 
 # Project State
@@ -8,17 +8,17 @@ updated: 2026-12-31T18:40:00+07:00
 
 **Milestone:** v1.0
 **Phase:** 16 - Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)
-**Status:** Planned (4 plans across 3 waves — ready for execution)
-**Plan:** 16.1 – 16.4 created (`.gsd/phases/16/16-1-PLAN.md` – `16-4-PLAN.md`)
+**Status:** Verified (4/4 plans executed, 10/10 tasks committed, 20/20 must-haves verified)
+**Plan:** 16.1 – 16.4 completed (`.gsd/phases/16/16-1-SUMMARY.md` – `16-4-SUMMARY.md`, `.gsd/phases/16/VERIFICATION.md`)
 
 ## Last Action
 
-Menambahkan **Phase 16: Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)** ke `.gsd/ROADMAP.md` dan menyusun 4 rencana eksekusi standar GSD (`16-1-PLAN.md` hingga `16-4-PLAN.md`) dalam 3 wave paralel yang terisolasi penuh di folder `hardware-bridge/`.
+Phase 16 selesai dieksekusi dalam 3 wave (`16-1` -> `16-2` & `16-3` paralel -> `16-4`) dan terverifikasi independen via `gsd-verifier` (**20/20 must-haves PASS** di `.gsd/phases/16/VERIFICATION.md`): isolasi penuh folder `hardware-bridge/` (0 perubahan pada `src/`, `functions/`, `migrations/`, & `package.json` root; `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` di root lulus), `npm install` & `npm test` di `hardware-bridge/` lulus 100% (ESC/POS QR 6 digit & Auto-Cutter + `rawEscPosBase64`, integrasi `lanTransport.js` -> `simulator.js`, fail-safe HTTP `502` tanpa `OPEN_ENTRY` saat simulator mati, `GET /api/status`, `GET /api/printers/usb`, `POST /api/config/printer`, serta CORS + `Access-Control-Allow-Private-Network: true`).
 
 ## Next Steps
 
-1. Jalankan `/execute 16` untuk mengeksekusi Wave 1 (`16-1`), Wave 2 (`16-2`, `16-3`), dan Wave 3 (`16-4`).
-2. Jalankan `/verify 16` untuk verifikasi independen build root (`npm run typecheck`, `npm run build`), instalasi `hardware-bridge/`, dan seluruh skenario `npm test`.
+1. Uji meja langsung di PC loket Windows: jalankan `hardware-bridge/start-bridge.bat` (dan opsional `hardware-bridge/start-simulator.bat`), buka `http://127.0.0.1:3001`, pilih Printer Thermal USB Windows dari dropdown, lalu klik **Tes Cetak Karcis (QR 6 Digit)** & uji tombol arcade Arduino (`COM3`).
+2. Bila siap menyambungkan frontend `NOMOR-PARKIR` (Kiosk Dispenser / Pos Keluar) ke Local Hardware Bridge (`http://127.0.0.1:3001`), tambahkan fase integrasi berikutnya melalui `/add-phase`.
 
 ## Active Decisions
 
