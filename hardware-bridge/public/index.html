@@ -1,0 +1,1371 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel Uji Meja — Hardware Bridge NOMOR-PARKIR</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-page: #090d16;
+      --bg-card: #111827;
+      --bg-card-elevated: #172033;
+      --bg-input: #0b1220;
+      --border: #263248;
+      --border-strong: #3b4b68;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent-blue: #3b82f6;
+      --accent-blue-hover: #2563eb;
+      --accent-emerald: #10b981;
+      --accent-emerald-bg: rgba(16, 185, 129, 0.14);
+      --accent-emerald-border: rgba(16, 185, 129, 0.42);
+      --accent-amber: #f59e0b;
+      --accent-amber-bg: rgba(245, 158, 11, 0.14);
+      --accent-amber-border: rgba(245, 158, 11, 0.42);
+      --accent-red: #ef4444;
+      --accent-red-bg: rgba(239, 68, 68, 0.14);
+      --accent-red-border: rgba(239, 68, 68, 0.42);
+      --accent-cyan: #06b6d4;
+      --accent-cyan-bg: rgba(6, 182, 212, 0.14);
+      --accent-violet: #8b5cf6;
+      --accent-violet-bg: rgba(139, 92, 246, 0.16);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 16px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 0.875rem;
+    }
+
+    .endpoint-chip {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: 0.01em;
+    }
+
+    .card-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card-elevated);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .badge::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .badge-ok {
+      color: var(--accent-emerald);
+      background: var(--accent-emerald-bg);
+      border-color: var(--accent-emerald-border);
+    }
+
+    .badge-warn {
+      color: var(--accent-amber);
+      background: var(--accent-amber-bg);
+      border-color: var(--accent-amber-border);
+    }
+
+    .badge-err {
+      color: var(--accent-red);
+      background: var(--accent-red-bg);
+      border-color: var(--accent-red-border);
+    }
+
+    .badge-info {
+      color: #60a5fa;
+      background: rgba(59, 130, 246, 0.14);
+      border-color: rgba(59, 130, 246, 0.42);
+    }
+
+    .status-meta {
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      word-break: break-word;
+    }
+
+    .status-meta strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .status-error {
+      font-size: 0.78rem;
+      color: #fca5a5;
+      font-family: var(--font-mono);
+      margin-top: 2px;
+    }
+
+    .mode-options {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .mode-option {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .mode-option:hover {
+      border-color: var(--border-strong);
+    }
+
+    .mode-option input[type="radio"] {
+      margin: 3px 0 0;
+      accent-color: var(--accent-blue);
+      flex-shrink: 0;
+    }
+
+    .mode-option.active {
+      border-color: var(--accent-blue);
+      background: rgba(59, 130, 246, 0.14);
+    }
+
+    .mode-option-title {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .mode-option-desc {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .mode-panel {
+      background: var(--bg-card-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 130px;
+      gap: 10px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    select, input[type="text"], input[type="number"] {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      outline: none;
+    }
+
+    select:focus, input[type="text"]:focus, input[type="number"]:focus {
+      border-color: var(--accent-blue);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+    }
+
+    .inline-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      color: #ffffff;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent-blue);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-blue-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-input);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #1e293b;
+    }
+
+    .btn-emerald {
+      background: #059669;
+    }
+
+    .btn-emerald:hover:not(:disabled) {
+      background: #047857;
+    }
+
+    .btn-amber {
+      background: #d97706;
+    }
+
+    .btn-amber:hover:not(:disabled) {
+      background: #b45309;
+    }
+
+    .btn-violet {
+      background: #7c3aed;
+    }
+
+    .btn-violet:hover:not(:disabled) {
+      background: #6d28d9;
+    }
+
+    .btn-sm {
+      padding: 6px 10px;
+      font-size: 0.78rem;
+    }
+
+    .sim-note {
+      margin: 0;
+      font-size: 0.84rem;
+      color: var(--text-secondary);
+    }
+
+    .sim-note code {
+      font-family: var(--font-mono);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      color: var(--text-primary);
+    }
+
+    .feedback {
+      font-size: 0.83rem;
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+    }
+
+    .feedback-ok {
+      color: #6ee7b7;
+      background: var(--accent-emerald-bg);
+      border-color: var(--accent-emerald-border);
+    }
+
+    .feedback-err {
+      color: #fca5a5;
+      background: var(--accent-red-bg);
+      border-color: var(--accent-red-border);
+    }
+
+    .checkbox-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--accent-emerald-border);
+      background: var(--accent-emerald-bg);
+      cursor: pointer;
+    }
+
+    .checkbox-card input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      margin: 2px 0 0;
+      accent-color: var(--accent-emerald);
+      flex-shrink: 0;
+    }
+
+    .checkbox-card span {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .quick-buttons {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .quick-buttons .btn {
+      width: 100%;
+      justify-content: space-between;
+      padding: 12px 14px;
+      font-size: 0.9rem;
+    }
+
+    .btn-hint {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 500;
+      opacity: 0.88;
+    }
+
+    .log-list {
+      max-height: 360px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 4px;
+    }
+
+    .log-empty {
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      padding: 14px;
+      text-align: center;
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .log-item {
+      display: grid;
+      grid-template-columns: 70px 76px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+
+    .log-time {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      padding-top: 2px;
+    }
+
+    .log-cat {
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .cat-WS {
+      color: #60a5fa;
+      background: rgba(59, 130, 246, 0.16);
+    }
+
+    .cat-ARDUINO {
+      color: var(--accent-cyan);
+      background: var(--accent-cyan-bg);
+    }
+
+    .cat-PRINTER {
+      color: #34d399;
+      background: var(--accent-emerald-bg);
+    }
+
+    .cat-GATE {
+      color: #fbbf24;
+      background: var(--accent-amber-bg);
+    }
+
+    .cat-CONFIG {
+      color: #c4b5fd;
+      background: var(--accent-violet-bg);
+    }
+
+    .cat-ERROR {
+      color: #f87171;
+      background: var(--accent-red-bg);
+    }
+
+    .log-msg {
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    @media (max-width: 900px) {
+      .status-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .workspace-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .mode-options {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .field-row {
+        grid-template-columns: 1fr;
+      }
+
+      .log-item {
+        grid-template-columns: 64px 70px minmax(0, 1fr);
+        gap: 6px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Panel Uji Meja — Local Hardware Bridge</h1>
+        <p>NOMOR-PARKIR &bull; Kontrol Arduino Nano, Relay Gerbang, dan Dual Printer Thermal (100% Offline)</p>
+      </div>
+      <div class="endpoint-chip" id="wsEndpointChip">WS: ws://127.0.0.1:3001</div>
+    </header>
+
+    <!-- 1. Kartu Status Real-Time -->
+    <section class="status-grid" aria-label="Status Real-Time">
+      <article class="card">
+        <div class="status-row">
+          <span class="card-label">Status WebSocket</span>
+          <span class="badge badge-warn" id="wsBadge">Menyambung ulang...</span>
+        </div>
+        <div class="status-meta">
+          <span>Klien aktif: <strong id="wsClientCount">0</strong></span>
+          <span>Uptime bridge: <strong id="bridgeUptime">00:00:00</strong></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="status-row">
+          <span class="card-label">Status Arduino Nano</span>
+          <span class="badge badge-err" id="arduinoBadge">Terputus</span>
+        </div>
+        <div class="status-meta">
+          <span id="arduinoDetail">Port konfigurasi: <strong>COM3 @ 115200</strong></span>
+          <span class="status-error hidden" id="arduinoError"></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="status-row">
+          <span class="card-label">Mode Printer Aktif</span>
+          <span class="badge badge-info" id="printerBadge">USB Thermal</span>
+        </div>
+        <div class="status-meta">
+          <span>Target aktif: <strong id="printerTarget">Belum dipilih</strong></span>
+          <span id="printerMeta">Siap menerima perintah cetak raw ESC/POS</span>
+        </div>
+      </article>
+    </section>
+
+    <div class="workspace-grid">
+      <!-- 2. Kartu Pengaturan Mode Printer -->
+      <section class="card" aria-labelledby="printerConfigTitle">
+        <div class="card-header">
+          <h2 class="card-title" id="printerConfigTitle">Pengaturan Mode Printer</h2>
+          <span class="card-label">Switch Instan</span>
+        </div>
+
+        <div class="mode-options" role="radiogroup" aria-label="Pilih mode printer">
+          <label class="mode-option active" id="modeCardUsb">
+            <input type="radio" name="printerMode" value="usb" checked />
+            <span>
+              <span class="mode-option-title">USB Thermal</span>
+              <span class="mode-option-desc">Printer Windows spooler</span>
+            </span>
+          </label>
+
+          <label class="mode-option" id="modeCardLan">
+            <input type="radio" name="printerMode" value="lan" />
+            <span>
+              <span class="mode-option-title">LAN TCP 9100</span>
+              <span class="mode-option-desc">IP Printer Thermal jaringan</span>
+            </span>
+          </label>
+
+          <label class="mode-option" id="modeCardSimulator">
+            <input type="radio" name="printerMode" value="simulator" />
+            <span>
+              <span class="mode-option-title">Simulator LAN</span>
+              <span class="mode-option-desc">Uji tanpa kertas (127.0.0.1)</span>
+            </span>
+          </label>
+        </div>
+
+        <div class="mode-panel" id="usbSection">
+          <div class="field">
+            <label for="usbPrinterSelect">Printer Thermal USB (Windows)</label>
+            <select id="usbPrinterSelect">
+              <option value="">-- Memuat daftar printer Windows... --</option>
+            </select>
+          </div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="refreshPrintersBtn">
+              Refresh Daftar Printer
+            </button>
+            <span class="sim-note" id="usbPrinterCount">0 printer terdeteksi</span>
+          </div>
+        </div>
+
+        <div class="mode-panel hidden" id="lanSection">
+          <div class="field-row">
+            <div class="field">
+              <label for="lanPrinterHost">IP Printer</label>
+              <input type="text" id="lanPrinterHost" value="192.168.1.200" placeholder="192.168.1.200" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="lanPrinterPort">Port</label>
+              <input type="number" id="lanPrinterPort" value="9100" min="1" max="65535" />
+            </div>
+          </div>
+          <p class="sim-note">
+            Pastikan printer thermal LAN satu jaringan dengan PC loket dan mendengarkan port TCP raw (umumnya <code>9100</code>).
+          </p>
+        </div>
+
+        <div class="mode-panel hidden" id="simulatorSection">
+          <p class="sim-note">
+            Target Simulator aktif: <code id="simulatorTargetText">127.0.0.1:9100</code>
+          </p>
+          <p class="sim-note">
+            Jalankan <code>start-simulator.bat</code> terlebih dahulu untuk melihat hasil karcis ASCII, QR 6 digit, dan auto-cutter tanpa kertas. Matikan simulator untuk menguji fail-safe HTTP 502.
+          </p>
+        </div>
+
+        <div class="inline-actions">
+          <button type="button" class="btn btn-primary" id="savePrinterBtn">Simpan Mode Printer</button>
+        </div>
+
+        <div class="feedback hidden" id="configFeedback" role="status" aria-live="polite"></div>
+      </section>
+
+      <!-- 3. Kartu Simulasi Operasional Gerbang -->
+      <section class="card" aria-labelledby="simGateTitle">
+        <div class="card-header">
+          <h2 class="card-title" id="simGateTitle">Simulasi Operasional Gerbang</h2>
+          <span class="card-label">Uji Meja</span>
+        </div>
+
+        <label class="checkbox-card" for="autoPrintAndOpen">
+          <input type="checkbox" id="autoPrintAndOpen" checked />
+          <span>Otomatis Cetak Karcis 6 Digit &amp; Buka Portal Masuk (CH1) saat Tombol Arcade ditekan</span>
+        </label>
+
+        <div class="quick-buttons">
+          <button type="button" class="btn btn-emerald" id="btnTestPrint">
+            <span>Tes Cetak Karcis (QR 6 Digit)</span>
+            <span class="btn-hint">POST /api/printer/test</span>
+          </button>
+
+          <button type="button" class="btn btn-amber" id="btnOpenEntry">
+            <span>Tes Buka Masuk (CH1)</span>
+            <span class="btn-hint">POST /api/gate/open-entry</span>
+          </button>
+
+          <button type="button" class="btn btn-violet" id="btnOpenExit">
+            <span>Simulasi Bayar &amp; Buka Keluar (CH2)</span>
+            <span class="btn-hint">POST /api/gate/open-exit</span>
+          </button>
+        </div>
+
+        <p class="sim-note">
+          Jika cetak karcis gagal (mis. printer/simulator mati), bridge menerapkan <strong>fail-safe HTTP 502</strong> sehingga portal masuk tetap tertutup.
+        </p>
+      </section>
+    </div>
+
+    <!-- 4. Kartu Log Kejadian Real-Time -->
+    <section class="card" aria-labelledby="logTitle">
+      <div class="card-header">
+        <h2 class="card-title" id="logTitle">Log Kejadian Real-Time</h2>
+        <div class="inline-actions">
+          <span class="card-label" id="logCountLabel">0 / 100 entri</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="clearLogBtn">Bersihkan Log</button>
+        </div>
+      </div>
+      <div class="log-list" id="logList" aria-live="polite">
+        <div class="log-empty" id="logEmpty">Belum ada kejadian tercatat. Menunggu koneksi WebSocket &amp; interaksi uji...</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const MAX_LOG_ENTRIES = 100;
+      const WS_RECONNECT_MS = 2000;
+
+      const state = {
+        ws: null,
+        wsReconnectTimer: null,
+        savedUsbPrinterName: '',
+        simulatorHost: '127.0.0.1',
+        simulatorPort: 9100,
+        lastUptimeSec: 0,
+        lastUptimeAtMs: 0,
+        ticketSeq: Math.floor(Math.random() * 9999) + 1,
+        logs: [],
+        configInitialized: false,
+      };
+
+      const el = {
+        wsEndpointChip: document.getElementById('wsEndpointChip'),
+        wsBadge: document.getElementById('wsBadge'),
+        wsClientCount: document.getElementById('wsClientCount'),
+        bridgeUptime: document.getElementById('bridgeUptime'),
+        arduinoBadge: document.getElementById('arduinoBadge'),
+        arduinoDetail: document.getElementById('arduinoDetail'),
+        arduinoError: document.getElementById('arduinoError'),
+        printerBadge: document.getElementById('printerBadge'),
+        printerTarget: document.getElementById('printerTarget'),
+        printerMeta: document.getElementById('printerMeta'),
+        modeCardUsb: document.getElementById('modeCardUsb'),
+        modeCardLan: document.getElementById('modeCardLan'),
+        modeCardSimulator: document.getElementById('modeCardSimulator'),
+        usbSection: document.getElementById('usbSection'),
+        lanSection: document.getElementById('lanSection'),
+        simulatorSection: document.getElementById('simulatorSection'),
+        usbPrinterSelect: document.getElementById('usbPrinterSelect'),
+        usbPrinterCount: document.getElementById('usbPrinterCount'),
+        refreshPrintersBtn: document.getElementById('refreshPrintersBtn'),
+        lanPrinterHost: document.getElementById('lanPrinterHost'),
+        lanPrinterPort: document.getElementById('lanPrinterPort'),
+        simulatorTargetText: document.getElementById('simulatorTargetText'),
+        savePrinterBtn: document.getElementById('savePrinterBtn'),
+        configFeedback: document.getElementById('configFeedback'),
+        autoPrintAndOpen: document.getElementById('autoPrintAndOpen'),
+        btnTestPrint: document.getElementById('btnTestPrint'),
+        btnOpenEntry: document.getElementById('btnOpenEntry'),
+        btnOpenExit: document.getElementById('btnOpenExit'),
+        logList: document.getElementById('logList'),
+        logEmpty: document.getElementById('logEmpty'),
+        logCountLabel: document.getElementById('logCountLabel'),
+        clearLogBtn: document.getElementById('clearLogBtn'),
+      };
+
+      function getWsUrl() {
+        if (window.location && window.location.host && /^https?:$/i.test(window.location.protocol)) {
+          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          return proto + '//' + window.location.host;
+        }
+        return 'ws://127.0.0.1:3001';
+      }
+
+      function getApiBase() {
+        if (window.location && window.location.host && /^https?:$/i.test(window.location.protocol)) {
+          return '';
+        }
+        return 'http://127.0.0.1:3001';
+      }
+
+      function formatLocalTime(dateObj) {
+        const d = dateObj instanceof Date ? dateObj : new Date();
+        const pad = function (n) { return String(n).padStart(2, '0'); };
+        return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+      }
+
+      function formatUptime(totalSec) {
+        const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+        const hours = Math.floor(s / 3600);
+        const mins = Math.floor((s % 3600) / 60);
+        const secs = s % 60;
+        const pad = function (n) { return String(n).padStart(2, '0'); };
+        return pad(hours) + ':' + pad(mins) + ':' + pad(secs);
+      }
+
+      function nextTestTicketNumber() {
+        const seq = state.ticketSeq;
+        state.ticketSeq = seq >= 9999 ? 1 : seq + 1;
+        return '11' + String(seq).padStart(4, '0');
+      }
+
+      function addLog(category, message) {
+        const entry = {
+          time: formatLocalTime(new Date()),
+          category: String(category || 'WS').toUpperCase(),
+          message: String(message || ''),
+        };
+
+        state.logs.unshift(entry);
+        if (state.logs.length > MAX_LOG_ENTRIES) {
+          state.logs.length = MAX_LOG_ENTRIES;
+        }
+        renderLogs();
+      }
+
+      function renderLogs() {
+        el.logCountLabel.textContent = state.logs.length + ' / ' + MAX_LOG_ENTRIES + ' entri';
+        el.logList.textContent = '';
+
+        if (state.logs.length === 0) {
+          const emptyDiv = document.createElement('div');
+          emptyDiv.className = 'log-empty';
+          emptyDiv.textContent = 'Belum ada kejadian tercatat.';
+          el.logList.appendChild(emptyDiv);
+          return;
+        }
+
+        for (let i = 0; i < state.logs.length; i++) {
+          const item = state.logs[i];
+          const row = document.createElement('div');
+          row.className = 'log-item';
+
+          const timeEl = document.createElement('span');
+          timeEl.className = 'log-time';
+          timeEl.textContent = item.time;
+
+          const catEl = document.createElement('span');
+          catEl.className = 'log-cat cat-' + item.category;
+          catEl.textContent = item.category;
+
+          const msgEl = document.createElement('span');
+          msgEl.className = 'log-msg';
+          msgEl.textContent = item.message;
+
+          row.appendChild(timeEl);
+          row.appendChild(catEl);
+          row.appendChild(msgEl);
+          el.logList.appendChild(row);
+        }
+      }
+
+      function showConfigFeedback(ok, message) {
+        el.configFeedback.textContent = message;
+        el.configFeedback.className = 'feedback ' + (ok ? 'feedback-ok' : 'feedback-err');
+      }
+
+      function setBadge(node, variantClass, text) {
+        node.className = 'badge ' + variantClass;
+        node.textContent = text;
+      }
+
+      function getSelectedPrinterMode() {
+        const checked = document.querySelector('input[name="printerMode"]:checked');
+        return checked ? checked.value : 'usb';
+      }
+
+      function setSelectedPrinterMode(mode) {
+        const normalized = mode === 'lan' || mode === 'simulator' ? mode : 'usb';
+        const radios = document.querySelectorAll('input[name="printerMode"]');
+        for (let i = 0; i < radios.length; i++) {
+          radios[i].checked = radios[i].value === normalized;
+        }
+        updateModePanels(normalized);
+      }
+
+      function updateModePanels(mode) {
+        el.modeCardUsb.classList.toggle('active', mode === 'usb');
+        el.modeCardLan.classList.toggle('active', mode === 'lan');
+        el.modeCardSimulator.classList.toggle('active', mode === 'simulator');
+
+        el.usbSection.classList.toggle('hidden', mode !== 'usb');
+        el.lanSection.classList.toggle('hidden', mode !== 'lan');
+        el.simulatorSection.classList.toggle('hidden', mode !== 'simulator');
+      }
+
+      function applyStatus(status) {
+        if (!status || typeof status !== 'object') {
+          return;
+        }
+
+        const clients =
+          status.wsClients !== undefined ? status.wsClients :
+          status.activeClients !== undefined ? status.activeClients :
+          status.activeClientCount !== undefined ? status.activeClientCount :
+          status.clientCount !== undefined ? status.clientCount : 0;
+        el.wsClientCount.textContent = String(Number(clients) || 0);
+
+        const uptimeRaw =
+          status.uptimeSec !== undefined ? status.uptimeSec :
+          status.uptimeSeconds !== undefined ? status.uptimeSeconds :
+          status.uptime !== undefined ? status.uptime : null;
+        if (uptimeRaw !== null && Number.isFinite(Number(uptimeRaw))) {
+          state.lastUptimeSec = Number(uptimeRaw);
+          state.lastUptimeAtMs = Date.now();
+          el.bridgeUptime.textContent = formatUptime(state.lastUptimeSec);
+        }
+
+        const arduino = status.arduino && typeof status.arduino === 'object' ? status.arduino : {};
+        const baud = arduino.baudRate || 115200;
+        const configuredPort = arduino.configuredPort || 'COM3';
+        const activePort = arduino.activePort || configuredPort;
+        if (arduino.connected) {
+          setBadge(el.arduinoBadge, 'badge-ok', 'Terhubung di ' + activePort + ' @ ' + baud);
+          el.arduinoDetail.textContent = 'Port aktif: ' + activePort + ' (' + baud + ' bps)';
+        } else {
+          setBadge(el.arduinoBadge, 'badge-err', 'Terputus');
+          el.arduinoDetail.textContent = 'Port konfigurasi: ' + configuredPort + ' @ ' + baud +
+            (arduino.autoDetect === false ? ' (auto-detect mati)' : ' (auto-detect aktif)');
+        }
+        if (arduino.lastError) {
+          el.arduinoError.textContent = String(arduino.lastError);
+          el.arduinoError.classList.remove('hidden');
+        } else {
+          el.arduinoError.textContent = '';
+          el.arduinoError.classList.add('hidden');
+        }
+
+        const printer = status.printer && typeof status.printer === 'object' ? status.printer : {};
+        const config = status.config && typeof status.config === 'object' ? status.config : {};
+        const mode = String(printer.mode || config.printerMode || 'usb').toLowerCase();
+        const usbName = printer.usbPrinterName !== undefined ? printer.usbPrinterName : (config.usbPrinterName || '');
+        const lanHost = printer.lanPrinterHost || config.lanPrinterHost || '192.168.1.200';
+        const lanPort = printer.lanPrinterPort || config.lanPrinterPort || 9100;
+        const simHost = printer.simulatorHost || config.simulatorHost || '127.0.0.1';
+        const simPort = printer.simulatorPort || config.simulatorPort || 9100;
+
+        state.savedUsbPrinterName = String(usbName || '');
+        state.simulatorHost = String(simHost);
+        state.simulatorPort = Number(simPort) || 9100;
+        el.simulatorTargetText.textContent = state.simulatorHost + ':' + state.simulatorPort;
+
+        if (mode === 'lan') {
+          setBadge(el.printerBadge, 'badge-warn', 'LAN TCP 9100');
+          el.printerTarget.textContent = lanHost + ':' + lanPort;
+          el.printerMeta.textContent = 'Koneksi socket TCP raw ke printer LAN';
+        } else if (mode === 'simulator') {
+          setBadge(el.printerBadge, 'badge-info', 'Simulator LAN');
+          el.printerTarget.textContent = state.simulatorHost + ':' + state.simulatorPort;
+          el.printerMeta.textContent = 'Mode uji tanpa kertas (start-simulator.bat)';
+        } else {
+          setBadge(el.printerBadge, 'badge-ok', 'USB Thermal');
+          el.printerTarget.textContent = state.savedUsbPrinterName || 'Belum dipilih';
+          el.printerMeta.textContent = 'Cetak raw ESC/POS via Windows spooler';
+        }
+
+        if (!state.configInitialized) {
+          setSelectedPrinterMode(mode);
+          el.lanPrinterHost.value = String(lanHost);
+          el.lanPrinterPort.value = String(lanPort);
+          ensureSavedUsbOption(state.savedUsbPrinterName);
+          state.configInitialized = true;
+        }
+      }
+
+      function ensureSavedUsbOption(savedName) {
+        if (!savedName) {
+          return;
+        }
+        const select = el.usbPrinterSelect;
+        for (let i = 0; i < select.options.length; i++) {
+          if (select.options[i].value === savedName) {
+            select.value = savedName;
+            return;
+          }
+        }
+        const fallback = document.createElement('option');
+        fallback.value = savedName;
+        fallback.textContent = savedName + ' (tersimpan, belum terdeteksi)';
+        select.appendChild(fallback);
+        select.value = savedName;
+      }
+
+      async function apiRequest(path, options) {
+        const res = await fetch(getApiBase() + path, options);
+        const text = await res.text();
+        let data = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch (_) {
+            data = { raw: text };
+          }
+        }
+        return { ok: res.ok, status: res.status, data: data };
+      }
+
+      async function fetchStatus() {
+        try {
+          const result = await apiRequest('/api/status', { method: 'GET' });
+          if (!result.ok) {
+            addLog('ERROR', 'GET /api/status gagal (HTTP ' + result.status + ').');
+            return;
+          }
+          applyStatus(result.data);
+        } catch (err) {
+          addLog('ERROR', 'Gagal memuat /api/status: ' + (err && err.message ? err.message : err));
+        }
+      }
+
+      async function fetchUsbPrinters() {
+        el.refreshPrintersBtn.disabled = true;
+        try {
+          const result = await apiRequest('/api/printers/usb', { method: 'GET' });
+          if (!result.ok) {
+            const msg = (result.data && (result.data.error || result.data.message)) || ('HTTP ' + result.status);
+            addLog('ERROR', 'GET /api/printers/usb gagal: ' + msg);
+            return;
+          }
+
+          const list = Array.isArray(result.data)
+            ? result.data
+            : (result.data && Array.isArray(result.data.printers) ? result.data.printers : []);
+
+          const previousVal = el.usbPrinterSelect.value || state.savedUsbPrinterName;
+          el.usbPrinterSelect.textContent = '';
+
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = list.length > 0
+            ? '-- Pilih Printer Thermal USB --'
+            : '-- Tidak ada printer Windows ditemukan --';
+          el.usbPrinterSelect.appendChild(placeholder);
+
+          for (let i = 0; i < list.length; i++) {
+            const p = list[i] || {};
+            const name = String(p.Name || p.name || '').trim();
+            if (!name) {
+              continue;
+            }
+            const portName = String(p.PortName || p.portName || '-').trim();
+            const printerStatus = String(p.PrinterStatus || p.printerStatus || p.status || 'Unknown').trim();
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name + ' (' + portName + ' - ' + printerStatus + ')';
+            el.usbPrinterSelect.appendChild(opt);
+          }
+
+          el.usbPrinterCount.textContent = list.length + ' printer terdeteksi';
+
+          const targetName = previousVal || state.savedUsbPrinterName;
+          if (targetName) {
+            ensureSavedUsbOption(targetName);
+          }
+
+          addLog('PRINTER', 'Daftar printer USB diperbarui (' + list.length + ' printer).');
+        } catch (err) {
+          addLog('ERROR', 'Gagal memuat daftar printer USB: ' + (err && err.message ? err.message : err));
+        } finally {
+          el.refreshPrintersBtn.disabled = false;
+        }
+      }
+
+      async function savePrinterConfig() {
+        const printerMode = getSelectedPrinterMode();
+        const usbPrinterName = el.usbPrinterSelect.value.trim();
+        const lanPrinterHost = el.lanPrinterHost.value.trim();
+        const lanPrinterPort = Number(el.lanPrinterPort.value);
+
+        if (printerMode === 'lan') {
+          if (!lanPrinterHost) {
+            showConfigFeedback(false, 'IP Printer LAN wajib diisi.');
+            return;
+          }
+          if (!Number.isInteger(lanPrinterPort) || lanPrinterPort < 1 || lanPrinterPort > 65535) {
+            showConfigFeedback(false, 'Port Printer LAN harus angka 1–65535.');
+            return;
+          }
+        }
+
+        const payload = {
+          printerMode: printerMode,
+          usbPrinterName: usbPrinterName,
+          lanPrinterHost: lanPrinterHost || '192.168.1.200',
+          lanPrinterPort: Number.isInteger(lanPrinterPort) && lanPrinterPort > 0 ? lanPrinterPort : 9100,
+        };
+
+        el.savePrinterBtn.disabled = true;
+        try {
+          const result = await apiRequest('/api/config/printer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+
+          if (!result.ok) {
+            const errMsg = (result.data && (result.data.error || result.data.message)) || ('HTTP ' + result.status);
+            showConfigFeedback(false, 'Gagal menyimpan: ' + errMsg);
+            addLog('ERROR', 'Gagal menyimpan mode printer: ' + errMsg);
+            return;
+          }
+
+          state.configInitialized = false;
+          showConfigFeedback(true, 'Mode printer berhasil disimpan (' + printerMode.toUpperCase() + ').');
+          addLog('CONFIG', 'Mode printer diubah ke ' + printerMode.toUpperCase() +
+            (printerMode === 'usb' ? ' [' + (usbPrinterName || '-') + ']' :
+             printerMode === 'lan' ? ' [' + payload.lanPrinterHost + ':' + payload.lanPrinterPort + ']' :
+             ' [' + state.simulatorHost + ':' + state.simulatorPort + ']'));
+          await fetchStatus();
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          showConfigFeedback(false, 'Gagal menghubungi bridge: ' + msg);
+          addLog('ERROR', 'POST /api/config/printer error: ' + msg);
+        } finally {
+          el.savePrinterBtn.disabled = false;
+        }
+      }
+
+      async function triggerPrintAndOpen(ticketNumber) {
+        const payload = {
+          ticket_number: ticketNumber,
+          entry_time: new Date().toISOString(),
+          vehicle_name: 'Ditentukan di Keluar',
+          rate_text: 'Tarif sesuai jenis kendaraan di keluar',
+        };
+        addLog('PRINTER', 'Memproses karcis #' + ticketNumber + ' -> cetak & buka portal CH1...');
+        try {
+          const result = await apiRequest('/api/entry/print-and-open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!result.ok) {
+            const errMsg = (result.data && (result.data.error || result.data.message)) || ('HTTP ' + result.status);
+            const suffix = result.status === 502 ? ' (fail-safe: portal masuk TETAP TERTUTUP)' : '';
+            addLog('ERROR', 'Gagal print-and-open #' + ticketNumber + ' [HTTP ' + result.status + ']: ' + errMsg + suffix);
+            return;
+          }
+          addLog('GATE', 'SUKSES karcis #' + ticketNumber + ' tercetak & portal masuk (CH1) dibuka.');
+        } catch (err) {
+          addLog('ERROR', 'Error POST /api/entry/print-and-open: ' + (err && err.message ? err.message : err));
+        }
+      }
+
+      async function runActionButton(button, path, category, startMsg, successMsg) {
+        button.disabled = true;
+        addLog(category, startMsg);
+        try {
+          const result = await apiRequest(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          if (!result.ok) {
+            const errMsg = (result.data && (result.data.error || result.data.message)) || ('HTTP ' + result.status);
+            addLog('ERROR', path + ' gagal [HTTP ' + result.status + ']: ' + errMsg);
+            return;
+          }
+          const detail = result.data && result.data.ticket_number
+            ? ' (karcis #' + result.data.ticket_number + ')'
+            : '';
+          addLog(category, successMsg + detail);
+        } catch (err) {
+          addLog('ERROR', 'Error ' + path + ': ' + (err && err.message ? err.message : err));
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      function scheduleWsReconnect() {
+        if (state.wsReconnectTimer) {
+          return;
+        }
+        state.wsReconnectTimer = setTimeout(function () {
+          state.wsReconnectTimer = null;
+          connectWebSocket();
+        }, WS_RECONNECT_MS);
+      }
+
+      function connectWebSocket() {
+        const url = getWsUrl();
+        el.wsEndpointChip.textContent = 'WS: ' + url;
+        setBadge(el.wsBadge, 'badge-warn', 'Menyambung ulang...');
+
+        let socket;
+        try {
+          socket = new WebSocket(url);
+        } catch (err) {
+          setBadge(el.wsBadge, 'badge-err', 'Terputus');
+          addLog('ERROR', 'WebSocket gagal dibuat: ' + (err && err.message ? err.message : err));
+          scheduleWsReconnect();
+          return;
+        }
+
+        state.ws = socket;
+
+        socket.addEventListener('open', function () {
+          setBadge(el.wsBadge, 'badge-ok', 'Terhubung');
+          addLog('WS', 'Terhubung ke bridge (' + url + ').');
+          fetchStatus();
+        });
+
+        socket.addEventListener('message', function (event) {
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch (_) {
+            addLog('WS', 'Pesan non-JSON: ' + String(event.data));
+            return;
+          }
+
+          if (!msg || typeof msg !== 'object') {
+            return;
+          }
+
+          if (msg.type === 'STATUS') {
+            applyStatus(msg.data || msg.status || msg);
+            return;
+          }
+
+          if (msg.type === 'ENTRY_PRESSED') {
+            const ts = msg.timestamp ? ' (' + msg.timestamp + ')' : '';
+            addLog('ARDUINO', 'Tombol Arcade ENTRY_PRESSED diterima' + ts + '.');
+            if (el.autoPrintAndOpen.checked) {
+              const ticketNo = nextTestTicketNumber();
+              triggerPrintAndOpen(ticketNo);
+            } else {
+              addLog('GATE', 'Auto print-and-open nonaktif — menunggu perintah manual petugas.');
+            }
+            return;
+          }
+
+          if (msg.type === 'WARNING') {
+            addLog('ERROR', msg.message || 'Peringatan dari bridge.');
+            return;
+          }
+
+          addLog('WS', 'Event: ' + JSON.stringify(msg));
+        });
+
+        socket.addEventListener('close', function () {
+          if (state.ws !== socket) {
+            return;
+          }
+          state.ws = null;
+          setBadge(el.wsBadge, 'badge-err', 'Terputus');
+          addLog('WS', 'Koneksi WebSocket terputus. Mencoba sambung ulang dalam 2 detik...');
+          scheduleWsReconnect();
+        });
+
+        socket.addEventListener('error', function () {
+          if (state.ws !== socket) {
+            return;
+          }
+          setBadge(el.wsBadge, 'badge-warn', 'Menyambung ulang...');
+        });
+      }
+
+      // Wire UI events
+      const modeRadios = document.querySelectorAll('input[name="printerMode"]');
+      for (let i = 0; i < modeRadios.length; i++) {
+        modeRadios[i].addEventListener('change', function () {
+          updateModePanels(this.value);
+        });
+      }
+
+      el.refreshPrintersBtn.addEventListener('click', fetchUsbPrinters);
+      el.savePrinterBtn.addEventListener('click', savePrinterConfig);
+
+      el.btnTestPrint.addEventListener('click', function () {
+        runActionButton(
+          el.btnTestPrint,
+          '/api/printer/test',
+          'PRINTER',
+          'Mengirim perintah tes cetak karcis QR 6 digit...',
+          'SUKSES tes cetak karcis dikirim ke printer aktif'
+        );
+      });
+
+      el.btnOpenEntry.addEventListener('click', function () {
+        runActionButton(
+          el.btnOpenEntry,
+          '/api/gate/open-entry',
+          'GATE',
+          'Mengirim perintah buka portal masuk (CH1 / OPEN_ENTRY)...',
+          'SUKSES perintah OPEN_ENTRY (CH1) terkirim ke Arduino.'
+        );
+      });
+
+      el.btnOpenExit.addEventListener('click', function () {
+        runActionButton(
+          el.btnOpenExit,
+          '/api/gate/open-exit',
+          'GATE',
+          'Simulasi pembayaran selesai -> membuka portal keluar (CH2 / OPEN_EXIT)...',
+          'SUKSES perintah OPEN_EXIT (CH2) terkirim ke Arduino.'
+        );
+      });
+
+      el.clearLogBtn.addEventListener('click', function () {
+        state.logs = [];
+        renderLogs();
+      });
+
+      // Local-only 1s uptime display tick (zero HTTP polling)
+      setInterval(function () {
+        if (state.lastUptimeAtMs > 0) {
+          const elapsed = Math.floor((Date.now() - state.lastUptimeAtMs) / 1000);
+          el.bridgeUptime.textContent = formatUptime(state.lastUptimeSec + elapsed);
+        }
+      }, 1000);
+
+      // Boot sequence
+      updateModePanels(getSelectedPrinterMode());
+      fetchStatus();
+      fetchUsbPrinters();
+      connectWebSocket();
+    })();
+  </script>
+</body>
+</html>
