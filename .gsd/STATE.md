@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-10T17:16:00+07:00
+updated: 2026-12-31T18:40:00+07:00
 ---
 
 # Project State
@@ -7,18 +7,18 @@ updated: 2026-12-10T17:16:00+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 15 - Hybrid Exit Workspace: Scan QR, Penentuan Kategori, Klaim Dispenser Offline, Karcis Hilang, & Akselerasi Kasir
-**Status:** Verified (4/4 plans executed, 12/12 tasks committed, 20/20 must-haves verified)
-**Plan:** 15.1 – 15.4 completed (`.gsd/phases/15/15-1-SUMMARY.md` – `15-4-SUMMARY.md`, `.gsd/phases/15/VERIFICATION.md`)
+**Phase:** 16 - Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)
+**Status:** Planned (4 plans across 3 waves — ready for execution)
+**Plan:** 16.1 – 16.4 created (`.gsd/phases/16/16-1-PLAN.md` – `16-4-PLAN.md`)
 
 ## Last Action
 
-Phase 15 terverifikasi independen via `gsd-verifier` (**20/20 must-haves PASS** di `.gsd/phases/15/VERIFICATION.md`): `npm run typecheck`, `npm run typecheck:functions`, `npm run build`, `npm run test:printer` (13/13), unit regression tests (17/17), scan 0 `any` & 0 API polling (`61 detik` idle = 0 request `/api/`), uji empiris D1 lokal (`wrangler pages dev dist` — Opsi A, upgrade/anti-downgrade `DOWNGRADE`, `exit-offline-claim` + `skipped_already_claimed`, `lost-ticket` + denda + `LOST_TICKET`, `bulk-cancel-dispenser`, `audit/exceptions`), serta uji Headless Chrome CDP (`1440px`, `768px`, `390px` — 0 *horizontal overflow*).
+Menambahkan **Phase 16: Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)** ke `.gsd/ROADMAP.md` dan menyusun 4 rencana eksekusi standar GSD (`16-1-PLAN.md` hingga `16-4-PLAN.md`) dalam 3 wave paralel yang terisolasi penuh di folder `hardware-bridge/`.
 
 ## Next Steps
 
-1. Opsional: spot-check perangkat keras fisik (scanner QR USB / kamera belakang HP Android + cetak struk thermal bukti karcis hilang `58mm`/`80mm`).
-2. Phase 15 selesai penuh dan siap untuk deployment atau fase berikutnya melalui `/add-phase`.
+1. Jalankan `/execute 16` untuk mengeksekusi Wave 1 (`16-1`), Wave 2 (`16-2`, `16-3`), dan Wave 3 (`16-4`).
+2. Jalankan `/verify 16` untuk verifikasi independen build root (`npm run typecheck`, `npm run build`), instalasi `hardware-bridge/`, dan seluruh skenario `npm test`.
 
 ## Active Decisions
 
