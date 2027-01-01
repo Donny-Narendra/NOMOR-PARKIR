@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pengaturan Lokal &amp; PIN — NOMOR-PARKIR Desktop</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 20px 22px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid #1e293b;
+      padding-bottom: 12px;
+    }
+    .topbar h1 { margin: 0; font-size: 18px; }
+    .topbar p { margin: 2px 0 0; font-size: 12px; color: #94a3b8; }
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .status-card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .status-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+    .status-val { margin-top: 4px; font-size: 13px; font-weight: 700; word-break: break-word; }
+    .ok { color: #4ade80; }
+    .warn { color: #fbbf24; }
+    .err { color: #f87171; }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: #e2e8f0;
+      border-bottom: 1px solid #334155;
+      padding-bottom: 8px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    label { font-size: 12px; font-weight: 600; color: #cbd5e1; }
+    input[type="text"], input[type="number"], input[type="password"], select {
+      height: 38px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+    }
+    .row-inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .row-inline > select, .row-inline > input { flex: 1; min-width: 0; }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #e2e8f0;
+      cursor: pointer;
+    }
+    .checkbox-row input { width: 16px; height: 16px; accent-color: #2563eb; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      height: 38px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: #2563eb; color: #ffffff; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-secondary { background: #334155; color: #f8fafc; border-color: #475569; }
+    .btn-secondary:hover { background: #475569; }
+    .btn-warn { background: #d97706; color: #ffffff; }
+    .btn-warn:hover { background: #b45309; }
+    .btn-danger { background: #b91c1c; color: #ffffff; }
+    .btn-danger:hover { background: #991b1b; }
+    .toast {
+      padding: 10px 12px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      display: none;
+    }
+    .toast.visible { display: block; }
+    .toast.success {
+      background: rgba(22, 163, 74, 0.16);
+      border: 1px solid rgba(22, 163, 74, 0.5);
+      color: #bbf7d0;
+    }
+    .toast.error {
+      background: rgba(220, 38, 38, 0.16);
+      border: 1px solid rgba(220, 38, 38, 0.5);
+      color: #fecaca;
+    }
+    .hidden { display: none !important; }
+    .hint { font-size: 11px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div>
+        <h1>Pengaturan Lokal &amp; PIN Supervisor</h1>
+        <p id="configPathText">Konfigurasi tersimpan lokal di PC pos parkir</p>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn-warn" id="restartArduinoBtn">Restart Koneksi Arduino</button>
+        <button type="button" class="btn-secondary" id="closeBtn">Tutup</button>
+      </div>
+    </div>
+
+    <div id="globalToast" class="toast" role="status"></div>
+
+    <div class="status-grid">
+      <div class="status-card">
+        <div class="status-label">Local Bridge</div>
+        <div class="status-val" id="stBridge">Memuat...</div>
+      </div>
+      <div class="status-card">
+        <div class="status-label">Arduino Nano</div>
+        <div class="status-val" id="stArduino">Memuat...</div>
+      </div>
+      <div class="status-card">
+        <div class="status-label">Printer Thermal</div>
+        <div class="status-val" id="stPrinter">Memuat...</div>
+      </div>
+    </div>
+
+    <!-- Printer & Arduino & App Config -->
+    <form class="card" id="settingsForm">
+      <h2>1. Printer Thermal &amp; Arduino Nano</h2>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="printerMode">Mode Printer Aktif</label>
+          <select id="printerMode">
+            <option value="usb">Printer Thermal USB (Windows Spooler)</option>
+            <option value="lan">Printer Thermal LAN (TCP Port 9100)</option>
+            <option value="simulator">Simulator LAN (127.0.0.1:9100)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="siteName">Nama Lokasi (Header Karcis)</label>
+          <input id="siteName" type="text" placeholder="PARKIR WISATA" />
+        </div>
+      </div>
+
+      <div class="field" id="usbGroup">
+        <label for="usbPrinterName">Nama Printer USB Windows</label>
+        <div class="row-inline">
+          <select id="usbPrinterName">
+            <option value="">-- Memuat printer Windows --</option>
+          </select>
+          <button type="button" class="btn-secondary" id="refreshPrintersBtn">Refresh</button>
+        </div>
+      </div>
+
+      <div class="grid-2 hidden" id="lanGroup">
+        <div class="field">
+          <label for="lanPrinterHost">IP Printer LAN</label>
+          <input id="lanPrinterHost" type="text" placeholder="192.168.1.200" />
+        </div>
+        <div class="field">
+          <label for="lanPrinterPort">Port TCP</label>
+          <input id="lanPrinterPort" type="number" min="1" max="65535" value="9100" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="arduinoPort">Port COM Arduino</label>
+          <div class="row-inline">
+            <select id="arduinoPortSelect"></select>
+            <button type="button" class="btn-secondary" id="refreshPortsBtn">Pindai COM</button>
+          </div>
+          <input id="arduinoPort" type="text" placeholder="COM3" />
+        </div>
+
+        <div class="field">
+          <label for="arduinoBaudRate">Baud Rate Arduino</label>
+          <input id="arduinoBaudRate" type="number" value="115200" />
+          <label class="checkbox-row" style="margin-top: 6px;">
+            <input id="autoDetectArduino" type="checkbox" checked />
+            <span>Auto-detect chip USB-Serial (CH340 / FTDI / CP210x / Arduino)</span>
+          </label>
+        </div>
+      </div>
+
+      <h2>2. Aplikasi Desktop &amp; Offline Cache</h2>
+
+      <div class="field">
+        <label for="targetUrl">URL Target Aplikasi Web (Single-Origin)</label>
+        <div class="row-inline">
+          <input id="targetUrl" type="text" placeholder="https://nomor-parkir.pages.dev" />
+          <button type="button" class="btn-secondary" id="resetUrlBtn">Default</button>
+        </div>
+        <span class="hint">Pertahankan satu origin yang sama agar data offline IndexedDB tetap terbaca.</span>
+      </div>
+
+      <label class="checkbox-row">
+        <input id="autoStart" type="checkbox" checked />
+        <span>Jalankan otomatis saat Windows menyala (Run on Startup)</span>
+      </label>
+
+      <div class="actions">
+        <button type="submit" class="btn-primary" id="saveSettingsBtn">Simpan Pengaturan Lokal</button>
+        <button type="button" class="btn-secondary" id="testPrintBtn">Tes Cetak Karcis (QR 6 Digit)</button>
+        <button type="button" class="btn-secondary" id="clearCacheBtn">Bersihkan Offline Cache</button>
+      </div>
+    </form>
+
+    <!-- Change PIN -->
+    <form class="card" id="pinChangeForm" autocomplete="off">
+      <h2>3. Ubah PIN Supervisor (Offline)</h2>
+      <div class="grid-2">
+        <div class="field">
+          <label for="oldPin">PIN Lama</label>
+          <input id="oldPin" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" />
+        </div>
+        <div class="field">
+          <label for="newPin">PIN Baru (4–12 digit angka)</label>
+          <input id="newPin" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="confirmPin">Konfirmasi PIN Baru</label>
+        <input id="confirmPin" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" />
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn-primary" id="changePinBtn">Simpan PIN Baru</button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+      const el = {
+        configPathText: document.getElementById('configPathText'),
+        globalToast: document.getElementById('globalToast'),
+        stBridge: document.getElementById('stBridge'),
+        stArduino: document.getElementById('stArduino'),
+        stPrinter: document.getElementById('stPrinter'),
+        printerMode: document.getElementById('printerMode'),
+        siteName: document.getElementById('siteName'),
+        usbGroup: document.getElementById('usbGroup'),
+        lanGroup: document.getElementById('lanGroup'),
+        usbPrinterName: document.getElementById('usbPrinterName'),
+        refreshPrintersBtn: document.getElementById('refreshPrintersBtn'),
+        lanPrinterHost: document.getElementById('lanPrinterHost'),
+        lanPrinterPort: document.getElementById('lanPrinterPort'),
+        arduinoPortSelect: document.getElementById('arduinoPortSelect'),
+        refreshPortsBtn: document.getElementById('refreshPortsBtn'),
+        arduinoPort: document.getElementById('arduinoPort'),
+        arduinoBaudRate: document.getElementById('arduinoBaudRate'),
+        autoDetectArduino: document.getElementById('autoDetectArduino'),
+        targetUrl: document.getElementById('targetUrl'),
+        resetUrlBtn: document.getElementById('resetUrlBtn'),
+        autoStart: document.getElementById('autoStart'),
+        settingsForm: document.getElementById('settingsForm'),
+        saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+        testPrintBtn: document.getElementById('testPrintBtn'),
+        clearCacheBtn: document.getElementById('clearCacheBtn'),
+        restartArduinoBtn: document.getElementById('restartArduinoBtn'),
+        closeBtn: document.getElementById('closeBtn'),
+        pinChangeForm: document.getElementById('pinChangeForm'),
+        oldPin: document.getElementById('oldPin'),
+        newPin: document.getElementById('newPin'),
+        confirmPin: document.getElementById('confirmPin'),
+        changePinBtn: document.getElementById('changePinBtn'),
+      };
+
+      let savedUsbName = '';
+      let clearCacheArmed = false;
+      let clearCacheTimer = null;
+
+      function showToast(ok, message) {
+        el.globalToast.textContent = message;
+        el.globalToast.className = 'toast visible ' + (ok ? 'success' : 'error');
+      }
+
+      function togglePrinterGroups() {
+        const mode = el.printerMode.value;
+        el.usbGroup.classList.toggle('hidden', mode !== 'usb');
+        el.lanGroup.classList.toggle('hidden', mode !== 'lan');
+      }
+
+      function applyStatus(status) {
+        if (!status) return;
+        if (status.bridgeOk) {
+          el.stBridge.textContent = 'Aktif (127.0.0.1:' + (status.bridgePort || 3001) + ')';
+          el.stBridge.className = 'status-val ok';
+        } else {
+          el.stBridge.textContent = 'Error' + (status.bridgeError ? ': ' + status.bridgeError : '');
+          el.stBridge.className = 'status-val err';
+        }
+
+        const ard = status.arduino;
+        if (ard && ard.connected) {
+          el.stArduino.textContent = (ard.activePort || ard.configuredPort || 'COM') + ' (Terhubung)';
+          el.stArduino.className = 'status-val ok';
+        } else if (ard && ard.reconnecting) {
+          el.stArduino.textContent = 'Menyambung ulang...';
+          el.stArduino.className = 'status-val warn';
+        } else {
+          el.stArduino.textContent = 'Terputus';
+          el.stArduino.className = 'status-val warn';
+        }
+
+        const pr = status.printer;
+        if (pr) {
+          const ready = pr.mode !== 'usb' || Boolean(pr.usbPrinterName);
+          el.stPrinter.textContent = (pr.mode || '-').toUpperCase() + ': ' + (pr.target || '-');
+          el.stPrinter.className = 'status-val ' + (ready ? 'ok' : 'warn');
+        }
+      }
+
+      function ensureUsbOption(name) {
+        if (!name) return;
+        const exists = Array.from(el.usbPrinterName.options).some((opt) => opt.value === name);
+        if (!exists) {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name + ' (Tersimpan)';
+          el.usbPrinterName.appendChild(opt);
+        }
+        el.usbPrinterName.value = name;
+      }
+
+      async function loadPrinters() {
+        el.refreshPrintersBtn.disabled = true;
+        try {
+          const res = await window.desktopModalApi.listUsbPrinters();
+          const list = res && Array.isArray(res.printers) ? res.printers : [];
+          const currentVal = el.usbPrinterName.value || savedUsbName;
+          el.usbPrinterName.textContent = '';
+
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = list.length > 0
+            ? '-- Pilih Printer Thermal USB --'
+            : '-- Tidak ada printer Windows ditemukan --';
+          el.usbPrinterName.appendChild(placeholder);
+
+          for (const p of list) {
+            if (!p || !p.Name) continue;
+            const opt = document.createElement('option');
+            opt.value = p.Name;
+            opt.textContent = p.Name + ' (' + (p.PortName || '-') + ' - ' + (p.PrinterStatus || '-') + ')';
+            el.usbPrinterName.appendChild(opt);
+          }
+
+          if (currentVal) {
+            ensureUsbOption(currentVal);
+          }
+        } catch (err) {
+          showToast(false, 'Gagal memuat daftar printer Windows: ' + (err.message || err));
+        } finally {
+          el.refreshPrintersBtn.disabled = false;
+        }
+      }
+
+      async function loadSerialPorts() {
+        el.refreshPortsBtn.disabled = true;
+        try {
+          const res = await window.desktopModalApi.listSerialPorts();
+          const list = res && Array.isArray(res.ports) ? res.ports : [];
+          el.arduinoPortSelect.textContent = '';
+
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = list.length > 0
+            ? '-- Pilih dari COM terdeteksi --'
+            : '-- Tidak ada port COM terdeteksi --';
+          el.arduinoPortSelect.appendChild(placeholder);
+
+          for (const port of list) {
+            if (!port || !port.path) continue;
+            const opt = document.createElement('option');
+            opt.value = port.path;
+            opt.textContent = port.path + (port.friendlyName ? ' (' + port.friendlyName + ')' : '');
+            el.arduinoPortSelect.appendChild(opt);
+          }
+        } catch (err) {
+          showToast(false, 'Gagal memindai port serial: ' + (err.message || err));
+        } finally {
+          el.refreshPortsBtn.disabled = false;
+        }
+      }
+
+      async function init() {
+        const state = await window.desktopModalApi.getSettingsState();
+        if (!state) return;
+        const cfg = state.config || {};
+        el.configPathText.textContent = 'File konfigurasi: ' + (state.configPath || '-');
+        el.printerMode.value = cfg.printerMode || 'usb';
+        el.siteName.value = cfg.siteName || 'PARKIR WISATA';
+        savedUsbName = cfg.usbPrinterName || '';
+        el.lanPrinterHost.value = cfg.lanPrinterHost || '192.168.1.200';
+        el.lanPrinterPort.value = String(cfg.lanPrinterPort || 9100);
+        el.arduinoPort.value = cfg.arduinoPort || 'COM3';
+        el.arduinoBaudRate.value = String(cfg.arduinoBaudRate || 115200);
+        el.autoDetectArduino.checked = cfg.autoDetectArduino !== false;
+        el.targetUrl.value = cfg.targetUrl || 'https://nomor-parkir.pages.dev';
+        el.autoStart.checked = cfg.autoStart !== false;
+
+        togglePrinterGroups();
+        applyStatus(state.status);
+        await Promise.all([loadPrinters(), loadSerialPorts()]);
+      }
+
+      el.printerMode.addEventListener('change', togglePrinterGroups);
+      el.refreshPrintersBtn.addEventListener('click', loadPrinters);
+      el.refreshPortsBtn.addEventListener('click', loadSerialPorts);
+      el.arduinoPortSelect.addEventListener('change', function () {
+        if (el.arduinoPortSelect.value) {
+          el.arduinoPort.value = el.arduinoPortSelect.value;
+        }
+      });
+      el.resetUrlBtn.addEventListener('click', function () {
+        el.targetUrl.value = 'https://nomor-parkir.pages.dev';
+      });
+      el.closeBtn.addEventListener('click', function () {
+        window.desktopModalApi.closeCurrentModal();
+      });
+
+      el.settingsForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        el.saveSettingsBtn.disabled = true;
+        try {
+          const payload = {
+            printerMode: el.printerMode.value,
+            usbPrinterName: el.usbPrinterName.value.trim(),
+            lanPrinterHost: el.lanPrinterHost.value.trim() || '192.168.1.200',
+            lanPrinterPort: Number(el.lanPrinterPort.value) || 9100,
+            siteName: el.siteName.value.trim() || 'PARKIR WISATA',
+            arduinoPort: el.arduinoPort.value.trim() || 'COM3',
+            arduinoBaudRate: Number(el.arduinoBaudRate.value) || 115200,
+            autoDetectArduino: el.autoDetectArduino.checked,
+            targetUrl: el.targetUrl.value.trim() || 'https://nomor-parkir.pages.dev',
+            autoStart: el.autoStart.checked,
+          };
+          const res = await window.desktopModalApi.saveSettings(payload);
+          if (res && res.ok) {
+            savedUsbName = payload.usbPrinterName;
+            if (res.status) applyStatus(res.status);
+            showToast(true, res.message || 'Pengaturan lokal berhasil disimpan.');
+          } else {
+            showToast(false, (res && res.error) || 'Gagal menyimpan pengaturan.');
+          }
+        } catch (err) {
+          showToast(false, err.message || 'Gagal menyimpan pengaturan.');
+        } finally {
+          el.saveSettingsBtn.disabled = false;
+        }
+      });
+
+      el.testPrintBtn.addEventListener('click', async function () {
+        el.testPrintBtn.disabled = true;
+        try {
+          const res = await window.desktopModalApi.testPrint();
+          if (res && res.ok) {
+            showToast(true, res.message || 'Tes cetak karcis berhasil dikirim.');
+          } else {
+            showToast(false, (res && res.error) || 'Tes cetak gagal.');
+          }
+        } catch (err) {
+          showToast(false, err.message || 'Tes cetak gagal.');
+        } finally {
+          el.testPrintBtn.disabled = false;
+        }
+      });
+
+      el.restartArduinoBtn.addEventListener('click', async function () {
+        el.restartArduinoBtn.disabled = true;
+        showToast(true, 'Menutup paksa port COM & menyambung ulang Arduino (jeda 1,5 detik)...');
+        try {
+          const res = await window.desktopModalApi.restartArduino();
+          if (res && res.status) applyStatus(res.status);
+          if (res && res.ok) {
+            showToast(true, res.message || 'Koneksi Arduino selesai di-restart.');
+          } else {
+            showToast(false, (res && res.error) || 'Restart Arduino gagal.');
+          }
+        } catch (err) {
+          showToast(false, err.message || 'Restart Arduino gagal.');
+        } finally {
+          el.restartArduinoBtn.disabled = false;
+        }
+      });
+
+      el.clearCacheBtn.addEventListener('click', async function () {
+        if (!clearCacheArmed) {
+          clearCacheArmed = true;
+          el.clearCacheBtn.textContent = 'Klik Lagi untuk Konfirmasi Hapus Cache';
+          el.clearCacheBtn.className = 'btn-danger';
+          clearCacheTimer = setTimeout(function () {
+            clearCacheArmed = false;
+            el.clearCacheBtn.textContent = 'Bersihkan Offline Cache';
+            el.clearCacheBtn.className = 'btn-secondary';
+          }, 5000);
+          return;
+        }
+        clearTimeout(clearCacheTimer);
+        clearCacheArmed = false;
+        el.clearCacheBtn.textContent = 'Bersihkan Offline Cache';
+        el.clearCacheBtn.className = 'btn-secondary';
+        el.clearCacheBtn.disabled = true;
+        try {
+          const res = await window.desktopModalApi.clearOriginCache();
+          showToast(Boolean(res && res.ok), (res && (res.message || res.error)) || 'Cache dibersihkan.');
+        } finally {
+          el.clearCacheBtn.disabled = false;
+        }
+      });
+
+      el.pinChangeForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const oldPin = el.oldPin.value.trim();
+        const newPin = el.newPin.value.trim();
+        const confirmPin = el.confirmPin.value.trim();
+        if (!oldPin || !newPin) {
+          showToast(false, 'PIN lama dan PIN baru wajib diisi.');
+          return;
+        }
+        if (newPin !== confirmPin) {
+          showToast(false, 'Konfirmasi PIN baru tidak cocok.');
+          return;
+        }
+        el.changePinBtn.disabled = true;
+        try {
+          const res = await window.desktopModalApi.changePin({ oldPin, newPin });
+          if (res && res.ok) {
+            el.oldPin.value = '';
+            el.newPin.value = '';
+            el.confirmPin.value = '';
+            showToast(true, 'PIN Supervisor berhasil diubah.');
+          } else {
+            showToast(false, (res && res.error) || 'Gagal mengubah PIN.');
+          }
+        } catch (err) {
+          showToast(false, err.message || 'Gagal mengubah PIN.');
+        } finally {
+          el.changePinBtn.disabled = false;
+        }
+      });
+
+      window.desktopModalApi.onStatusUpdate(applyStatus);
+      init();
+    })();
+  </script>
+</body>
+</html>

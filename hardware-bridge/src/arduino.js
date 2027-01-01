@@ -106,8 +106,23 @@ class ArduinoManager extends EventEmitter {
     this.stopped = false;
     this.reconnectTimer = null;
     this.connecting = false;
+    this.restartingPromise = null;
     this.port = null;
     this.parser = null;
+  }
+
+  /**
+   * Updates serial configuration fields in-place (used by Electron Settings / bridge updateConfig).
+   * @param {object} partialConfig
+   */
+  updateConfig(partialConfig) {
+    if (!partialConfig || typeof partialConfig !== 'object') {
+      return;
+    }
+    Object.assign(this.config, partialConfig);
+    if (Number(this.config.arduinoBaudRate) > 0) {
+      this.baudRate = Number(this.config.arduinoBaudRate);
+    }
   }
 
   getReconnectIntervalMs() {
@@ -131,6 +146,7 @@ class ArduinoManager extends EventEmitter {
   getStatus() {
     return {
       connected: this.connected,
+      reconnecting: Boolean(this.connecting || this.restartingPromise || this.reconnectTimer),
       activePort: this.activePort,
       configuredPort: this.getConfiguredPort(),
       baudRate: this.baudRate,
@@ -519,6 +535,101 @@ class ArduinoManager extends EventEmitter {
   }
 
   /**
+   * Emergency restart: force-closes any active/hung COM handle, waits delayMs (default 1500 ms)
+   * so Windows USB-Serial drivers release the port cleanly, then re-scans and reconnects
+   * without leaving duplicate listeners behind.
+   *
+   * @param {{ delayMs?: number }} [options]
+   * @returns {Promise<ReturnType<ArduinoManager['getStatus']>>}
+   */
+  async restart(options = {}) {
+    if (this.restartingPromise) {
+      return this.restartingPromise;
+    }
+
+    const rawDelay = Number(options && options.delayMs);
+    const delayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.round(rawDelay) : 1500;
+
+    this.restartingPromise = (async () => {
+      this.stopped = true;
+      this.clearReconnectTimer();
+
+      const oldPort = this.port;
+      const oldParser = this.parser;
+      this.port = null;
+      this.parser = null;
+      this.connected = false;
+      this.activePort = null;
+      this.lastError = 'Menyambung ulang...';
+
+      // Detach all listeners on old parser & port so zero duplicate events can fire
+      try {
+        if (oldParser && typeof oldParser.removeAllListeners === 'function') {
+          oldParser.removeAllListeners('data');
+          oldParser.removeAllListeners('error');
+        }
+      } catch (_) {
+        // Ignore cleanup errors.
+      }
+      try {
+        if (oldPort && typeof oldPort.removeAllListeners === 'function') {
+          oldPort.removeAllListeners('open');
+          oldPort.removeAllListeners('close');
+          oldPort.removeAllListeners('error');
+          // Attach no-op error handler so late close/error on detached handle never crashes Node.js
+          oldPort.on('error', () => {});
+        }
+      } catch (_) {
+        // Ignore cleanup errors.
+      }
+
+      if (oldPort && typeof oldPort.close === 'function') {
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+          };
+          const safetyTimer = setTimeout(finish, 1000);
+          if (typeof safetyTimer.unref === 'function') {
+            safetyTimer.unref();
+          }
+          try {
+            if (oldPort.isOpen) {
+              oldPort.close(() => {
+                clearTimeout(safetyTimer);
+                finish();
+              });
+            } else {
+              clearTimeout(safetyTimer);
+              finish();
+            }
+          } catch (_) {
+            clearTimeout(safetyTimer);
+            finish();
+          }
+        });
+      }
+
+      this.emitStatus();
+
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+
+      this.stopped = false;
+      await this.connect();
+      return this.getStatus();
+    })().finally(() => {
+      this.restartingPromise = null;
+      this.emitStatus();
+    });
+
+    return this.restartingPromise;
+  }
+
+  /**
    * Stops reconnect timers and closes the active serial port cleanly.
    */
   async stop() {
@@ -554,7 +665,33 @@ class ArduinoManager extends EventEmitter {
   }
 }
 
+/**
+ * Lists available serial ports safely without throwing.
+ * @param {typeof SerialPort} [SerialPortClass]
+ * @returns {Promise<Array<{ path: string, manufacturer: string, vendorId: string, productId: string, friendlyName: string }>>}
+ */
+async function listSerialPorts(SerialPortClass = SerialPort) {
+  try {
+    const ports = await SerialPortClass.list();
+    if (!Array.isArray(ports)) {
+      return [];
+    }
+    return ports
+      .filter((port) => port && typeof port.path === 'string' && port.path.trim() !== '')
+      .map((port) => ({
+        path: String(port.path).trim(),
+        manufacturer: String(port.manufacturer || '').trim(),
+        vendorId: normalizeVendorId(port),
+        productId: port.productId != null ? String(port.productId).trim().toLowerCase() : '',
+        friendlyName: String(port.friendlyName || port.pnpId || '').trim(),
+      }));
+  } catch (_) {
+    return [];
+  }
+}
+
 module.exports = {
   ArduinoManager,
   ARDUINO_KNOWN_VIDS,
+  listSerialPorts,
 };

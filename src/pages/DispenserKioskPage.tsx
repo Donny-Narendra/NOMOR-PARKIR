@@ -11,7 +11,14 @@ import {
 } from 'lucide-react';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
+import {
+  ensureBridgeConnected,
+  printAndOpenEntryViaBridge,
+  shouldAutoConnectBridge,
+  subscribeEntryPressed,
+} from '../lib/hardwareBridge';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
+import { buildEscPosTicketBytes } from '../lib/thermalEscPos';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import type {
   DispenserDeviceConfig,
@@ -485,17 +492,29 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
       }
 
       const entryTimeFormatted = formatEntryDateTimeWib2DigitYear(tx.entry_time);
-      const printResult = await printParkingTicket({
+      const printerCfg = loadPrinterConfig();
+      const ticketPayload = {
         ticketNumber: tx.ticket_number,
         plateNumber: null,
         vehicleName,
         entryTimeFormatted,
         amount,
-        receiptType: 'ENTRY',
-        entrySource: 'DISPENSER',
+        receiptType: 'ENTRY' as const,
+        entrySource: 'DISPENSER' as const,
         isGeneralDispenser: !isOptionBNow,
         lostTicketFine: lostTicketFineRef.current,
-      });
+      };
+
+      const printResult =
+        printerCfg.mode === 'local_bridge' || shouldAutoConnectBridge()
+          ? await printAndOpenEntryViaBridge(buildEscPosTicketBytes(ticketPayload, printerCfg), {
+              ticket_number: tx.ticket_number,
+              site_name: printerCfg.venueName,
+              entry_time: entryTimeFormatted,
+              vehicle_name: vehicleName ?? 'Ditentukan di Keluar',
+              lost_ticket_fine: lostTicketFineRef.current,
+            })
+          : await printParkingTicket(ticketPayload, printerCfg);
 
       if (printResult.ok) {
         speakTicketPrintedPrompt(currentConfig.audioEnabled);
@@ -541,6 +560,20 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
   useEffect(() => {
     triggerPrintRef.current = triggerDispenserPrint;
   }, [triggerDispenserPrint]);
+
+  // Local Hardware Bridge: dengarkan tombol arcade fisik ENTRY_PRESSED dengan auto-reconnect & anti-duplikasi
+  useEffect(() => {
+    if (!shouldAutoConnectBridge()) {
+      return;
+    }
+    ensureBridgeConnected();
+    const unsubscribe = subscribeEntryPressed(() => {
+      void triggerPrintRef.current();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   // Screen Wake Lock API: jaga layar tetap menyala + re-acquire pada visibilitychange
   useEffect(() => {

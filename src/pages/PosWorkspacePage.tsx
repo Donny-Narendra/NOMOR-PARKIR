@@ -31,6 +31,11 @@ import {
 import { QrScannerModal } from '../components/QrScannerModal';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
+import {
+  openExitGateViaBridge,
+  PARKED_LIST_CHANGED_EVENT,
+  shouldAutoConnectBridge,
+} from '../lib/hardwareBridge';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import {
@@ -249,6 +254,19 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   useEffect(() => {
     void loadInitialData();
   }, [loadInitialData]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleParkedChanged = (): void => {
+      void loadFromOfflineCache();
+    };
+    window.addEventListener(PARKED_LIST_CHANGED_EVENT, handleParkedChanged);
+    return () => {
+      window.removeEventListener(PARKED_LIST_CHANGED_EVENT, handleParkedChanged);
+    };
+  }, [loadFromOfflineCache]);
 
   // Muat tarif denda karcis hilang 1x saat mount (zero API polling)
   useEffect(() => {
@@ -794,6 +812,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         ok: true,
         text: `Mode Offline: Pembayaran ${selectedExitTx.ticket_number} (${selectedExitTx.plate_number ?? '-'}) disimpan ke antrean sync.`,
       });
+      if (shouldAutoConnectBridge()) {
+        void openExitGateViaBridge();
+      }
     };
 
     setIsSubmittingExit(true);
@@ -853,6 +874,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             : formatRupiah(res.transaction.amount)
         }.`,
       });
+      if (shouldAutoConnectBridge()) {
+        void openExitGateViaBridge();
+      }
     } catch (err) {
       if (!(err instanceof ApiClientError)) {
         await saveOfflineExit();
@@ -1064,6 +1088,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         ok: true,
         text: `Mode Offline: Klaim manual karcis dispenser ${payload.ticketNumber} (${matchedVehicle?.name ?? '-'}) disimpan ke antrean sync.`,
       });
+      if (shouldAutoConnectBridge()) {
+        void openExitGateViaBridge();
+      }
     };
 
     setIsSubmittingOfflineClaim(true);
@@ -1132,6 +1159,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             : formatRupiah(res.transaction.amount)
         }.`,
       });
+      if (shouldAutoConnectBridge()) {
+        void openExitGateViaBridge();
+      }
     } catch (err) {
       if (!(err instanceof ApiClientError)) {
         await queueOfflineClaim();
@@ -1298,6 +1328,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
           res.matched_dispenser_ticket ? ' (menutup 1 karcis dispenser tertua hari ini)' : ''
         }.${printNotice}`,
       });
+      if (shouldAutoConnectBridge()) {
+        void openExitGateViaBridge();
+      }
     } catch (err) {
       setFeedback({
         ok: false,

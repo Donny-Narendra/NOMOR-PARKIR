@@ -9,6 +9,7 @@ const path = require('path');
 const { WebSocket } = require('ws');
 
 const { buildTicketBuffer, ESC_POS } = require('../src/escpos');
+const { ArduinoManager } = require('../src/arduino');
 const { sendRawToTcp } = require('../src/printers/lanTransport');
 const { createSimulatorServer } = require('../src/simulator');
 const { createBridgeServer, isAllowedOrigin } = require('../src/bridge');
@@ -451,4 +452,139 @@ test('Test 5 — Endpoint GET /api/status, GET /api/printers/usb, dan GET / Pane
 
   const notFoundRes = await fetch(`${baseUrl}/api/tidak-ada`);
   assert.equal(notFoundRes.status, 404);
+});
+
+test('Test 6 — ArduinoManager.restart(), POST /api/arduino/restart, POST /api/printer/print, dan persistensi field desktop di config.json', async (t) => {
+  // 6a. Uji siklus restart ArduinoManager tanpa duplikasi listener ENTRY_PRESSED
+  const createdPorts = [];
+  class FakeParser extends EventEmitter {}
+  class FakeSerialPort extends EventEmitter {
+    constructor(opts) {
+      super();
+      this.path = opts.path;
+      this.baudRate = opts.baudRate;
+      this.isOpen = false;
+      this.closedCount = 0;
+      this.parser = null;
+      createdPorts.push(this);
+    }
+    pipe(parser) {
+      this.parser = parser;
+      return parser;
+    }
+    open(cb) {
+      this.isOpen = true;
+      this.emit('open');
+      if (cb) cb(null);
+    }
+    close(cb) {
+      this.isOpen = false;
+      this.closedCount += 1;
+      this.emit('close');
+      if (cb) cb(null);
+    }
+    static async list() {
+      return [{ path: 'COM7', vendorId: '1a86' }];
+    }
+  }
+
+  let entryEvents = 0;
+  const arduinoMgr = new ArduinoManager({
+    config: { arduinoPort: 'COM7', arduinoBaudRate: 115200, autoDetectArduino: true },
+    getActiveClientCount: () => 1,
+    SerialPortClass: FakeSerialPort,
+    ReadlineParserClass: FakeParser,
+    logger: { info() {}, warn() {}, log() {} },
+  });
+  arduinoMgr.on('entry_pressed', () => {
+    entryEvents += 1;
+  });
+
+  await arduinoMgr.start();
+  assert.equal(createdPorts.length, 1);
+  assert.equal(arduinoMgr.getStatus().connected, true);
+
+  createdPorts[0].parser.emit('data', 'ENTRY_PRESSED\r');
+  assert.equal(entryEvents, 1);
+
+  const afterRestart = await arduinoMgr.restart({ delayMs: 25 });
+  assert.equal(afterRestart.connected, true);
+  assert.equal(createdPorts[0].closedCount, 1);
+  assert.equal(createdPorts.length, 2);
+
+  // Old detached parser must NOT trigger events; new parser triggers exactly 1 event
+  createdPorts[0].parser.emit('data', 'ENTRY_PRESSED\r');
+  assert.equal(entryEvents, 1);
+  createdPorts[1].parser.emit('data', 'ENTRY_PRESSED\r');
+  assert.equal(entryEvents, 2);
+  await arduinoMgr.stop();
+
+  // 6b. Uji POST /api/printer/print, POST /api/arduino/restart, GET /api/arduino/ports, dan preservasi key desktop
+  const { sim, port: simPort } = await startSimulatorWithFallback(0);
+  const tempConfigPath = createTempConfig(t, {
+    printerMode: 'simulator',
+    simulatorHost: '127.0.0.1',
+    simulatorPort: simPort,
+    targetUrl: 'https://nomor-parkir.pages.dev',
+    pinHash: 'deadbeef',
+    pinSalt: 'cafebabe',
+  });
+
+  let restartCalled = 0;
+  const mockArduino = {
+    ...createMockArduino({ connected: true }),
+    async restart() {
+      restartCalled += 1;
+      return this.getStatus();
+    },
+  };
+
+  const statusUpdates = [];
+  const bridge = createBridgeServer({
+    configPath: tempConfigPath,
+    configOverride: { bridgePort: 0 },
+    arduinoManager: mockArduino,
+    autoStartArduino: false,
+    onStatusChange: (s) => statusUpdates.push(s),
+  });
+  const addr = await bridge.start();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  t.after(async () => {
+    await bridge.stop();
+    await sim.stop();
+  });
+
+  const rawBuf = buildTicketBuffer({ ticket_number: '130001', site_name: 'PARKIR WISATA' });
+  const printRes = await fetch(`${baseUrl}/api/printer/print`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rawEscPosBase64: rawBuf.toString('base64') }),
+  });
+  assert.equal(printRes.status, 200);
+  await waitFor(() => sim.jobs.length === 1);
+  assert.equal(sim.jobs[0].parsed.primaryQrCode, '130001');
+  assert.equal(mockArduino.sentCommands.length, 0);
+
+  const restartRes = await fetch(`${baseUrl}/api/arduino/restart`, { method: 'POST' });
+  assert.equal(restartRes.status, 200);
+  assert.equal(restartCalled, 1);
+
+  const portsRes = await fetch(`${baseUrl}/api/arduino/ports`);
+  assert.equal(portsRes.status, 200);
+  const portsJson = await portsRes.json();
+  assert.equal(portsJson.ok, true);
+  assert.equal(Array.isArray(portsJson.ports), true);
+
+  // Saving printer config must preserve pinHash, pinSalt, targetUrl on disk
+  const cfgRes = await fetch(`${baseUrl}/api/config/printer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ printerMode: 'simulator' }),
+  });
+  assert.equal(cfgRes.status, 200);
+  const saved = JSON.parse(fs.readFileSync(tempConfigPath, 'utf8'));
+  assert.equal(saved.pinHash, 'deadbeef');
+  assert.equal(saved.pinSalt, 'cafebabe');
+  assert.equal(saved.targetUrl, 'https://nomor-parkir.pages.dev');
+  assert.ok(statusUpdates.length >= 1);
 });

@@ -173,7 +173,7 @@ export interface ReprintParkingResponse {
   updated: boolean;
 }
 
-export type PrinterPrintMode = 'webusb' | 'bluetooth' | 'browser_kiosk' | 'RAWBT';
+export type PrinterPrintMode = 'webusb' | 'bluetooth' | 'browser_kiosk' | 'RAWBT' | 'local_bridge';
 export type PrinterPaperWidth = '58mm' | '80mm';
 
 export interface ThermalPrinterConfig {
@@ -527,4 +527,60 @@ export interface ApiErrorResponse {
   error: string;
   code?: string;
   activeShift?: ShiftRecord;
+}
+
+export interface HardwareBridgeArduinoStatus {
+  connected: boolean;
+  reconnecting?: boolean;
+  activePort: string | null;
+  configuredPort: string;
+  baudRate: number;
+  autoDetect: boolean;
+  lastError: string | null;
+}
+
+export interface HardwareBridgePrinterStatus {
+  mode: string;
+  target: string;
+  usbPrinterName: string;
+  lanPrinterHost: string;
+  lanPrinterPort: number;
+  simulatorHost: string;
+  simulatorPort: number;
+  printerTimeoutMs: number;
+}
+
+export interface HardwareBridgeStatus {
+  ok: boolean;
+  wsClients: number;
+  uptimeSeconds: number;
+  bridge: {
+    host: string;
+    port: number;
+    uptimeSeconds: number;
+    wsClients: number;
+  };
+  arduino: HardwareBridgeArduinoStatus;
+  printer: HardwareBridgePrinterStatus;
+  config?: {
+    siteName?: string;
+    lostTicketFine?: number;
+  };
+}
+
+export interface HardwareBridgeEntryEvent {
+  type: 'ENTRY_PRESSED';
+  timestamp: string;
+}
+
+export interface NomorParkirDesktopApi {
+  readonly isDesktop: true;
+  readonly version: string;
+  readonly bridgeUrl: string;
+}
+
+declare global {
+  interface Window {
+    nomorParkirDesktop?: NomorParkirDesktopApi;
+  }
 }

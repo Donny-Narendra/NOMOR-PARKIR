@@ -7,6 +7,11 @@ import {
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
 import { buildQrCodeSvgString } from '../utils/qrCodeSvg';
 import { printViaRawBT } from '../utils/rawbtPrinter';
+import {
+  fetchBridgeStatus,
+  isDesktopApp,
+  printRawEscPosViaBridge,
+} from './hardwareBridge';
 
 const STORAGE_KEY = 'nomor_parkir_printer_config';
 
@@ -160,9 +165,15 @@ export async function disconnectPrinterDevice(): Promise<void> {
 }
 
 export function loadPrinterConfig(): ThermalPrinterConfig {
+  const defaultMode: PrinterPrintMode = isDesktopApp() ? 'local_bridge' : 'webusb';
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_PRINTER_CONFIG;
+    if (!raw) {
+      return {
+        ...DEFAULT_PRINTER_CONFIG,
+        mode: defaultMode,
+      };
+    }
     const parsed = JSON.parse(raw) as {
       mode?: string;
       paperWidth?: string;
@@ -170,13 +181,17 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
       footerMessage?: string;
     };
 
-    let resolvedMode: PrinterPrintMode = 'webusb';
-    if (parsed.mode === 'bluetooth') {
+    let resolvedMode: PrinterPrintMode = defaultMode;
+    if (parsed.mode === 'webusb') {
+      resolvedMode = 'webusb';
+    } else if (parsed.mode === 'bluetooth') {
       resolvedMode = 'bluetooth';
     } else if (parsed.mode === 'browser_kiosk') {
       resolvedMode = 'browser_kiosk';
     } else if (parsed.mode === 'RAWBT' || parsed.mode === 'rawbt') {
       resolvedMode = 'RAWBT';
+    } else if (parsed.mode === 'local_bridge') {
+      resolvedMode = 'local_bridge';
     }
 
     return {
@@ -192,7 +207,10 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
           : DEFAULT_PRINTER_CONFIG.footerMessage,
     };
   } catch {
-    return DEFAULT_PRINTER_CONFIG;
+    return {
+      ...DEFAULT_PRINTER_CONFIG,
+      mode: defaultMode,
+    };
   }
 }
 
@@ -364,6 +382,21 @@ export async function connectPrinterDevice(
   }
   if (mode === 'bluetooth') {
     return connectBluetoothPrinter();
+  }
+  if (mode === 'local_bridge') {
+    const status = await fetchBridgeStatus();
+    if (!status) {
+      return {
+        ok: false,
+        message:
+          'Local Hardware Bridge (127.0.0.1:3001) belum terdeteksi. Pastikan NOMOR-PARKIR Desktop atau hardware-bridge sedang berjalan.',
+      };
+    }
+    return {
+      ok: true,
+      label: `Bridge (${status.printer.mode.toUpperCase()}: ${status.printer.target})`,
+      message: `Terhubung ke Local Hardware Bridge — Printer ${status.printer.mode.toUpperCase()} (${status.printer.target}).`,
+    };
   }
   if (mode === 'RAWBT') {
     return {
@@ -696,6 +729,16 @@ export async function printParkingTicket(
   ticket: EscPosTicketPayload | PrintableTicketData,
   config: ThermalPrinterConfig = loadPrinterConfig()
 ): Promise<{ ok: boolean; message: string }> {
+  if (config.mode === 'local_bridge') {
+    const bytes = buildEscPosTicketBytes(ticket, config);
+    const res = await printRawEscPosViaBridge(bytes, {
+      ticket_number: ticket.ticketNumber,
+      site_name: config.venueName,
+      vehicle_name: ticket.vehicleName ?? undefined,
+      lost_ticket_fine: ticket.lostTicketFine,
+    });
+    return { ok: res.ok, message: res.message };
+  }
   if (config.mode === 'RAWBT') {
     const res = printViaRawBT(ticket, config);
     return { ok: res.ok, message: res.message };

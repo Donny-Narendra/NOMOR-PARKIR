@@ -1,0 +1,72 @@
+{
+  "name": "nomor-parkir-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NOMOR-PARKIR Desktop (Electron + Embedded Hardware Bridge + Single-Origin Offline Cold-Boot)",
+  "main": "src/main.js",
+  "scripts": {
+    "generate-icons": "node scripts/generate-icons.js",
+    "start": "electron .",
+    "test": "node --test test/desktop.test.js",
+    "dist": "node scripts/generate-icons.js && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.pages.nomorparkir.desktop",
+    "productName": "NOMOR-PARKIR Desktop",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "npmRebuild": false,
+    "buildDependenciesFromSource": false,
+    "asar": true,
+    "asarUnpack": [
+      "**/node_modules/@serialport/**",
+      "**/*.node"
+    ],
+    "files": [
+      "package.json",
+      "src/**/*",
+      "assets/**/*",
+      {
+        "from": "../hardware-bridge/src",
+        "to": "hardware-bridge/src"
+      },
+      {
+        "from": "../hardware-bridge/public",
+        "to": "hardware-bridge/public"
+      },
+      "!test/**",
+      "!scripts/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "NOMOR-PARKIR Desktop",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  }
+}

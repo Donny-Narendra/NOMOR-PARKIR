@@ -4,7 +4,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { WebSocket, WebSocketServer } = require('ws');
-const { ArduinoManager } = require('./arduino');
+const { ArduinoManager, listSerialPorts } = require('./arduino');
 const {
   printTicket,
   listWindowsPrinters,
@@ -45,12 +45,20 @@ const ALLOWED_ORIGIN_PATTERNS = [
  * @param {string | undefined | null} origin
  * @returns {boolean}
  */
-function isAllowedOrigin(origin) {
+function isAllowedOrigin(origin, extraAllowedOrigins = []) {
   if (typeof origin !== 'string' || !origin) {
     return false;
   }
-  if (origin.toLowerCase() === 'https://nomor-parkir.pages.dev') {
+  const normalized = origin.toLowerCase();
+  if (normalized === 'https://nomor-parkir.pages.dev') {
     return true;
+  }
+  if (Array.isArray(extraAllowedOrigins)) {
+    for (const extra of extraAllowedOrigins) {
+      if (typeof extra === 'string' && extra.trim() && extra.trim().toLowerCase() === normalized) {
+        return true;
+      }
+    }
   }
   return ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin));
 }
@@ -59,10 +67,11 @@ function isAllowedOrigin(origin) {
  * Applies CORS and Private Network Access (PNA) headers when the request Origin is allowed.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
+ * @param {string[]} [extraAllowedOrigins]
  */
-function applyCorsHeaders(req, res) {
+function applyCorsHeaders(req, res, extraAllowedOrigins = []) {
   const origin = req.headers.origin;
-  if (!isAllowedOrigin(origin)) {
+  if (!isAllowedOrigin(origin, extraAllowedOrigins)) {
     return;
   }
   res.setHeader('Access-Control-Allow-Origin', origin);
@@ -196,9 +205,30 @@ function saveConfig(configPath, nextConfig) {
     return;
   }
   const dir = path.dirname(configPath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  // Preserve unrelated desktop fields (e.g. targetUrl, autoStart, pinHash, pinSalt) already on disk
+  let existingOnDisk = {};
+  try {
+    if (fs.existsSync(configPath)) {
+      const raw = fs.readFileSync(configPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existingOnDisk = parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed existing file and overwrite cleanly
+  }
+
+  const mergedToSave = {
+    ...existingOnDisk,
+    ...nextConfig,
+  };
+
   const base = path.basename(configPath);
   const tmpPath = path.join(dir, `.${base}.tmp-${process.pid}-${Date.now()}`);
-  const serialized = `${JSON.stringify(nextConfig, null, 2)}\n`;
+  const serialized = `${JSON.stringify(mergedToSave, null, 2)}\n`;
 
   try {
     fs.writeFileSync(tmpPath, serialized, 'utf8');
@@ -249,6 +279,15 @@ function createBridgeServer(options = {}) {
     typeof options.listWindowsPrintersFn === 'function'
       ? options.listWindowsPrintersFn
       : listWindowsPrinters;
+  const listSerialPortsFn =
+    typeof options.listSerialPortsFn === 'function'
+      ? options.listSerialPortsFn
+      : listSerialPorts;
+  const extraAllowedOrigins = Array.isArray(options.extraAllowedOrigins)
+    ? options.extraAllowedOrigins.filter((item) => typeof item === 'string' && item.trim() !== '')
+    : [];
+  const onStatusChange =
+    typeof options.onStatusChange === 'function' ? options.onStatusChange : null;
   const autoStartArduino = options.autoStartArduino !== false;
 
   const startedAtMs = Date.now();
@@ -335,7 +374,7 @@ function createBridgeServer(options = {}) {
   }
 
   async function handleRequest(req, res) {
-    applyCorsHeaders(req, res);
+    applyCorsHeaders(req, res, extraAllowedOrigins);
 
     const method = (req.method || 'GET').toUpperCase();
     if (method === 'OPTIONS') {
@@ -452,11 +491,7 @@ function createBridgeServer(options = {}) {
       Object.assign(config, candidateConfig);
 
       const status = buildStatusPayload();
-      broadcast({
-        type: 'STATUS',
-        data: status,
-        timestamp: new Date().toISOString(),
-      });
+      broadcastStatus();
 
       sendJson(res, 200, { ok: true, status });
       return;
@@ -533,6 +568,55 @@ function createBridgeServer(options = {}) {
       return;
     }
 
+    // Print ticket / raw ESC/POS WITHOUT triggering Arduino gate relay
+    if (method === 'POST' && pathname === '/api/printer/print') {
+      const body = await readJsonBody(req);
+      try {
+        const printResult = await printTicketFn(body, config);
+        sendJson(res, 200, {
+          ok: true,
+          printed: true,
+          printResult,
+        });
+      } catch (err) {
+        sendJson(res, 502, {
+          ok: false,
+          stage: 'printer',
+          error: err && err.message ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
+    // List available serial COM ports
+    if (method === 'GET' && pathname === '/api/arduino/ports') {
+      try {
+        const ports = await listSerialPortsFn();
+        sendJson(res, 200, { ok: true, ports: Array.isArray(ports) ? ports : [] });
+      } catch (err) {
+        sendJson(res, 500, {
+          ok: false,
+          error: err && err.message ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
+    // Emergency restart Arduino serial connection
+    if (method === 'POST' && pathname === '/api/arduino/restart') {
+      try {
+        const status = await restartArduino();
+        sendJson(res, 200, { ok: true, status });
+      } catch (err) {
+        sendJson(res, 500, {
+          ok: false,
+          stage: 'arduino',
+          error: err && err.message ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
     // Open Entry Gate (CH1) + alias
     if (method === 'POST' && (pathname === '/api/gate/open-entry' || pathname === '/open-entry')) {
       try {
@@ -589,16 +673,29 @@ function createBridgeServer(options = {}) {
       if (!origin || origin === 'null') {
         return true;
       }
-      return isAllowedOrigin(origin);
+      return isAllowedOrigin(origin, extraAllowedOrigins);
     },
   });
 
+  const notifyStatusChange = (statusSnapshot) => {
+    if (!onStatusChange) {
+      return;
+    }
+    try {
+      onStatusChange(statusSnapshot);
+    } catch {
+      // Never let external status hook crash the bridge.
+    }
+  };
+
   const broadcastStatus = () => {
+    const status = buildStatusPayload();
     broadcast({
       type: 'STATUS',
-      data: buildStatusPayload(),
+      data: status,
       timestamp: new Date().toISOString(),
     });
+    notifyStatusChange(status);
   };
 
   wss.on('connection', (ws) => {
@@ -664,6 +761,7 @@ function createBridgeServer(options = {}) {
         if (autoStartArduino && arduino && typeof arduino.start === 'function') {
           void arduino.start();
         }
+        notifyStatusChange(buildStatusPayload());
         resolve(server.address());
       };
 
@@ -713,6 +811,48 @@ function createBridgeServer(options = {}) {
     return { ...config };
   }
 
+  async function restartArduino(restartOpts = {}) {
+    if (arduino && typeof arduino.restart === 'function') {
+      await arduino.restart(restartOpts);
+    }
+    const status = buildStatusPayload();
+    broadcastStatus();
+    return status;
+  }
+
+  async function updateConfig(partialConfig = {}) {
+    if (!partialConfig || typeof partialConfig !== 'object') {
+      return buildStatusPayload();
+    }
+
+    const arduinoChanged =
+      (Object.prototype.hasOwnProperty.call(partialConfig, 'arduinoPort') &&
+        partialConfig.arduinoPort !== config.arduinoPort) ||
+      (Object.prototype.hasOwnProperty.call(partialConfig, 'arduinoBaudRate') &&
+        Number(partialConfig.arduinoBaudRate) !== Number(config.arduinoBaudRate)) ||
+      (Object.prototype.hasOwnProperty.call(partialConfig, 'autoDetectArduino') &&
+        Boolean(partialConfig.autoDetectArduino) !== Boolean(config.autoDetectArduino));
+
+    const nextConfig = {
+      ...config,
+      ...partialConfig,
+    };
+
+    saveConfig(configPath, nextConfig);
+    Object.assign(config, nextConfig);
+
+    if (arduino && typeof arduino.updateConfig === 'function') {
+      arduino.updateConfig(nextConfig);
+    }
+
+    if (arduinoChanged && arduino && typeof arduino.restart === 'function') {
+      await arduino.restart({ delayMs: 1500 });
+    }
+
+    broadcastStatus();
+    return buildStatusPayload();
+  }
+
   return {
     server,
     wss,
@@ -720,6 +860,9 @@ function createBridgeServer(options = {}) {
     start,
     stop,
     getConfig,
+    getStatus: buildStatusPayload,
+    restartArduino,
+    updateConfig,
   };
 }
 

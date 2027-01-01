@@ -141,13 +141,16 @@ export const PrinterConfigTab: React.FC = () => {
 
   const isDirectMode = config.mode === 'webusb' || config.mode === 'bluetooth';
   const isRawBtMode = config.mode === 'RAWBT';
+  const isLocalBridgeMode = config.mode === 'local_bridge';
   const isAndroid = isAndroidDevice();
   const activeDeviceLabel =
     config.mode === 'webusb'
       ? connStatus.usbLabel
       : config.mode === 'bluetooth'
         ? connStatus.bluetoothLabel
-        : 'Driver OS / Browser Print';
+        : config.mode === 'local_bridge'
+          ? 'Local Hardware Bridge (127.0.0.1:3001)'
+          : 'Driver OS / Browser Print';
   const isDeviceConnected =
     config.mode === 'webusb'
       ? connStatus.usbConnected
@@ -267,6 +270,33 @@ export const PrinterConfigTab: React.FC = () => {
 
               <label
                 className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
+                  config.mode === 'local_bridge'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="printer-mode"
+                  value="local_bridge"
+                  checked={config.mode === 'local_bridge'}
+                  onChange={() => setMode('local_bridge')}
+                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <Printer className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <div>
+                  <div className="text-sm font-semibold text-[#0F172A]">
+                    Local Hardware Bridge (Desktop / 127.0.0.1:3001)
+                  </div>
+                  <div className="text-xs text-[#475569]">
+                    Cetak langsung via NOMOR-PARKIR Desktop / Bridge (USB Windows, LAN TCP 9100,
+                    atau Simulator) + kontrol portal Arduino
+                  </div>
+                </div>
+              </label>
+
+              <label
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
                   config.mode === 'RAWBT'
                     ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
                     : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
@@ -292,6 +322,20 @@ export const PrinterConfigTab: React.FC = () => {
               </label>
             </div>
           </div>
+
+          {/* Info Panel Mode Local Bridge */}
+          {isLocalBridgeMode && (
+            <div className="p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] text-xs text-[#1E3A8A] leading-relaxed">
+              <p className="font-bold text-sm text-[#0F172A] mb-1">
+                Terhubung ke Local Hardware Bridge (127.0.0.1:3001)
+              </p>
+              <p>
+                Pemilihan printer USB Windows, IP Printer LAN (TCP 9100), maupun Simulator diatur
+                melalui menu <strong>Pengaturan Lokal &amp; PIN</strong> pada ikon System Tray
+                aplikasi Desktop (atau Panel Uji Meja).
+              </p>
+            </div>
+          )}
 
           {/* Info Panel Mode RawBT */}
           {isRawBtMode && (

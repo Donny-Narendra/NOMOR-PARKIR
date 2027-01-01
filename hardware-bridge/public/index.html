@@ -764,11 +764,13 @@
       'use strict';
 
       const MAX_LOG_ENTRIES = 100;
-      const WS_RECONNECT_MS = 2000;
+      const WS_RECONNECT_INITIAL_MS = 500;
+      const WS_RECONNECT_MAX_MS = 4000;
 
       const state = {
         ws: null,
         wsReconnectTimer: null,
+        wsBackoffMs: WS_RECONNECT_INITIAL_MS,
         savedUsbPrinterName: '',
         simulatorHost: '127.0.0.1',
         simulatorPort: 9100,
@@ -1217,17 +1219,40 @@
         }
       }
 
+      function clearWsReconnectTimer() {
+        if (state.wsReconnectTimer) {
+          clearTimeout(state.wsReconnectTimer);
+          state.wsReconnectTimer = null;
+        }
+      }
+
       function scheduleWsReconnect() {
         if (state.wsReconnectTimer) {
           return;
         }
+        const delayMs = state.wsBackoffMs;
+        state.wsBackoffMs = Math.min(WS_RECONNECT_MAX_MS, state.wsBackoffMs * 2);
         state.wsReconnectTimer = setTimeout(function () {
           state.wsReconnectTimer = null;
           connectWebSocket();
-        }, WS_RECONNECT_MS);
+        }, delayMs);
+      }
+
+      function triggerImmediateReconnect() {
+        if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+          return;
+        }
+        clearWsReconnectTimer();
+        state.wsBackoffMs = WS_RECONNECT_INITIAL_MS;
+        connectWebSocket();
       }
 
       function connectWebSocket() {
+        if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+          return;
+        }
+
+        clearWsReconnectTimer();
         const url = getWsUrl();
         el.wsEndpointChip.textContent = 'WS: ' + url;
         setBadge(el.wsBadge, 'badge-warn', 'Menyambung ulang...');
@@ -1245,12 +1270,19 @@
         state.ws = socket;
 
         socket.addEventListener('open', function () {
+          if (state.ws !== socket) {
+            return;
+          }
+          state.wsBackoffMs = WS_RECONNECT_INITIAL_MS;
           setBadge(el.wsBadge, 'badge-ok', 'Terhubung');
           addLog('WS', 'Terhubung ke bridge (' + url + ').');
           fetchStatus();
         });
 
         socket.addEventListener('message', function (event) {
+          if (state.ws !== socket) {
+            return;
+          }
           let msg;
           try {
             msg = JSON.parse(event.data);
@@ -1294,7 +1326,8 @@
           }
           state.ws = null;
           setBadge(el.wsBadge, 'badge-err', 'Terputus');
-          addLog('WS', 'Koneksi WebSocket terputus. Mencoba sambung ulang dalam 2 detik...');
+          const nextSec = (state.wsBackoffMs / 1000).toFixed(1);
+          addLog('WS', 'Koneksi WebSocket terputus. Mencoba sambung ulang dalam ' + nextSec + ' detik...');
           scheduleWsReconnect();
         });
 
@@ -1305,6 +1338,14 @@
           setBadge(el.wsBadge, 'badge-warn', 'Menyambung ulang...');
         });
       }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') {
+          triggerImmediateReconnect();
+        }
+      });
+      window.addEventListener('focus', triggerImmediateReconnect);
+      window.addEventListener('online', triggerImmediateReconnect);
 
       // Wire UI events
       const modeRadios = document.querySelectorAll('input[name="printerMode"]');

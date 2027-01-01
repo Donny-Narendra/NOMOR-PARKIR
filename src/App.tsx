@@ -5,14 +5,34 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { offlineDb } from './db/offlineDb';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { api, ApiClientError, SESSION_REPLACED_CODE } from './lib/api';
+import {
+  ensureBridgeConnected,
+  PARKED_LIST_CHANGED_EVENT,
+  printAndOpenEntryViaBridge,
+  shouldAutoConnectBridge,
+  subscribeEntryPressed,
+} from './lib/hardwareBridge';
+import { loadPrinterConfig } from './lib/printer';
+import { buildEscPosTicketBytes } from './lib/thermalEscPos';
 import { DispenserKioskPage } from './pages/DispenserKioskPage';
 import { LoginPage } from './pages/LoginPage';
 import { PosWorkspacePage } from './pages/PosWorkspacePage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
 import { ShiftsPage } from './pages/ShiftsPage';
-import type { DispenserDeviceConfig, ShiftRecord } from './types/domain';
-import { loadDispenserConfig } from './utils/dispenserConfig';
+import type { DispenserDeviceConfig, ParkingTransaction, ShiftRecord } from './types/domain';
+import {
+  getNextDailyTicketNumber,
+  getOrCreateDevicePrefix,
+  syncLocalDailySequence,
+} from './utils/devicePrefix';
+import {
+  incrementPaperRollUsed,
+  loadCachedLostTicketFine,
+  loadDispenserConfig,
+} from './utils/dispenserConfig';
+import { playErrorBeep, speakTicketPrintedPrompt } from './utils/kioskAudio';
+import { formatEntryDateTimeWib2DigitYear } from './utils/qrCodeSvg';
 
 function getPageTitle(section: NavSection): string {
   switch (section) {
@@ -206,6 +226,212 @@ const AuthenticatedWorkspace: React.FC = () => {
   useEffect(() => {
     void syncActiveShift();
   }, [syncActiveShift]);
+
+  const activeShiftRef = useRef<ShiftRecord | null>(activeShift);
+  const bgEntryProcessingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeShiftRef.current = activeShift;
+  }, [activeShift]);
+
+  // Pastikan Local Hardware Bridge tetap terhubung & menangani tombol arcade saat tidak berada di layar Kiosk (termasuk saat minimize to tray)
+  useEffect(() => {
+    if (!user || !shouldAutoConnectBridge()) {
+      return;
+    }
+
+    ensureBridgeConnected();
+
+    // Saat layar Kiosk aktif, DispenserKioskPage yang menangani ENTRY_PRESSED (hindari duplikasi)
+    if (isKioskScreenActive) {
+      return;
+    }
+
+    const unsubscribe = subscribeEntryPressed(() => {
+      if (bgEntryProcessingRef.current) {
+        return;
+      }
+      bgEntryProcessingRef.current = true;
+
+      void (async () => {
+        try {
+          let shift = activeShiftRef.current;
+          if (!shift || shift.status !== 'OPEN') {
+            const cached = await offlineDb.local_active_shift.get('current');
+            if (cached && cached.shift.user_id === user.id && cached.shift.status === 'OPEN') {
+              shift = cached.shift;
+              handleActiveShiftChange(shift);
+            } else if (typeof navigator === 'undefined' || navigator.onLine) {
+              try {
+                const opened = await api.shifts.open({ opening_cash: 0 });
+                shift = opened.shift;
+                await offlineDb.local_active_shift.put({ key: 'current', shift });
+                handleActiveShiftChange(shift);
+              } catch (err: unknown) {
+                if (err instanceof ApiClientError && err.status === 409 && err.activeShift) {
+                  shift = err.activeShift;
+                  await offlineDb.local_active_shift.put({ key: 'current', shift });
+                  handleActiveShiftChange(shift);
+                } else {
+                  return;
+                }
+              }
+            } else {
+              const offlineShiftId = crypto.randomUUID();
+              const openedAt = new Date().toISOString();
+              shift = {
+                id: offlineShiftId,
+                user_id: user.id,
+                user_full_name: user.full_name,
+                opened_at: openedAt,
+                closed_at: null,
+                opening_cash: 0,
+                expected_cash: 0,
+                actual_cash: null,
+                expected_qris: 0,
+                vip_count: 0,
+                status: 'OPEN',
+                verified_by: null,
+                verified_by_name: null,
+                notes: null,
+              };
+              await offlineDb.local_active_shift.put({ key: 'current', shift });
+              await offlineDb.sync_queue.add({
+                idempotencyKey: `shift-open:${offlineShiftId}`,
+                operation: 'SHIFT_OPEN',
+                payload: {
+                  client_shift_id: offlineShiftId,
+                  opening_cash: 0,
+                  opened_at: openedAt,
+                },
+                createdAt: openedAt,
+              });
+              await offlineSync.refreshQueueCount();
+              handleActiveShiftChange(shift);
+            }
+          }
+
+          const saveOfflineEntry = async (): Promise<ParkingTransaction> => {
+            const txId = crypto.randomUUID();
+            const now = new Date();
+            const entryTime = now.toISOString();
+            const ticketNumber = getNextDailyTicketNumber(now);
+            const billingMonth = entryTime.slice(0, 7);
+            const offlineTx: ParkingTransaction = {
+              id: txId,
+              ticket_number: ticketNumber,
+              plate_number: null,
+              vehicle_type_id: null,
+              vehicle_name: null,
+              flat_rate: 0,
+              shortcut_key: null,
+              entry_source: 'DISPENSER',
+              entry_time: entryTime,
+              exit_time: null,
+              entry_shift_id: shift.id,
+              exit_shift_id: null,
+              status: 'PARKED',
+              payment_method: null,
+              amount: 0,
+              is_vip: 0,
+              vip_reason: null,
+              billing_month: billingMonth,
+              created_at: entryTime,
+            };
+            await offlineDb.local_parked.put(offlineTx);
+            await offlineDb.sync_queue.add({
+              idempotencyKey: `entry:${txId}`,
+              operation: 'PARKING_ENTRY',
+              payload: {
+                id: txId,
+                ticket_number: ticketNumber,
+                entry_source: 'DISPENSER',
+                plate_number: null,
+                vehicle_type_id: null,
+                entry_time: entryTime,
+                entry_shift_id: shift.id,
+                billing_month: billingMonth,
+              },
+              createdAt: entryTime,
+            });
+            await offlineSync.refreshQueueCount();
+            return offlineTx;
+          };
+
+          let tx: ParkingTransaction;
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            tx = await saveOfflineEntry();
+          } else {
+            try {
+              const { transaction } = await api.parking.entry({
+                id: crypto.randomUUID(),
+                entry_source: 'DISPENSER',
+                plate_number: null,
+                vehicle_type_id: null,
+                device_prefix: getOrCreateDevicePrefix(),
+              });
+              syncLocalDailySequence(transaction.ticket_number);
+              await offlineDb.local_parked.put(transaction);
+              tx = transaction;
+            } catch (entryErr: unknown) {
+              if (!(entryErr instanceof ApiClientError)) {
+                tx = await saveOfflineEntry();
+              } else {
+                playErrorBeep();
+                return;
+              }
+            }
+          }
+
+          const printerCfg = loadPrinterConfig();
+          const currentDispenserCfg = loadDispenserConfig();
+          const lostFine = loadCachedLostTicketFine();
+          const entryTimeFormatted = formatEntryDateTimeWib2DigitYear(tx.entry_time);
+          const ticketBytes = buildEscPosTicketBytes(
+            {
+              ticketNumber: tx.ticket_number,
+              plateNumber: null,
+              vehicleName: null,
+              entryTimeFormatted,
+              amount: 0,
+              receiptType: 'ENTRY',
+              entrySource: 'DISPENSER',
+              isGeneralDispenser: true,
+              lostTicketFine: lostFine,
+            },
+            printerCfg
+          );
+
+          const res = await printAndOpenEntryViaBridge(ticketBytes, {
+            ticket_number: tx.ticket_number,
+            site_name: printerCfg.venueName,
+            entry_time: entryTimeFormatted,
+            vehicle_name: 'Ditentukan di Keluar',
+            lost_ticket_fine: lostFine,
+          });
+
+          if (res.ok) {
+            incrementPaperRollUsed(1);
+            speakTicketPrintedPrompt(currentDispenserCfg.audioEnabled);
+          } else {
+            playErrorBeep();
+          }
+
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(PARKED_LIST_CHANGED_EVENT));
+          }
+        } catch {
+          playErrorBeep();
+        } finally {
+          bgEntryProcessingRef.current = false;
+        }
+      })();
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [user, isKioskScreenActive, handleActiveShiftChange, offlineSync]);
 
   const handleExitKioskToSettings = useCallback((): void => {
     setDispenserConfig(loadDispenserConfig());
