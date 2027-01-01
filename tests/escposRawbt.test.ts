@@ -14,7 +14,15 @@ import {
   ESC_POS_TRIPLE_SIZE_ON,
   type EscPosTicketPayload,
 } from '../src/utils/escposBuilder';
-import { buildBrowserPrintReceiptHtml } from '../src/lib/printer';
+import {
+  buildBrowserPrintReceiptHtml,
+  connectPrinterDevice,
+  connectWebUsbPrinter,
+  hasSavedWebUsbModeOnDesktop,
+  loadPrinterConfig,
+  printParkingTicket,
+  savePrinterConfig,
+} from '../src/lib/printer';
 import {
   buildQrCodeSvgString,
   formatEntryDateTimeWib2DigitYear,
@@ -557,4 +565,242 @@ test('buildBrowserPrintReceiptHtml renders offline SVG QR Code and hybrid STAFF/
     assert.ok(optionBHtml.includes('SIMPAN KARCIS INI • KARCIS HILANG WAJIB TUNJUKKAN STNK'));
     assert.ok(!optionBHtml.includes('Denda karcis hilang:'));
   }
+});
+
+function withMockBrowserGlobals<T>(
+  opts: {
+    isDesktop?: boolean;
+    initialStorage?: Record<string, string>;
+    navigatorUsb?: {
+      requestDevice: (options: { filters: Array<{ classCode?: number }> }) => Promise<unknown>;
+      getDevices: () => Promise<unknown[]>;
+    };
+    fetchImpl?: typeof fetch;
+  },
+  fn: (storageMap: Map<string, string>) => Promise<T> | T
+): Promise<T> {
+  const storageMap = new Map<string, string>(Object.entries(opts.initialStorage ?? {}));
+  const mockLocalStorage = {
+    getItem: (key: string) => (storageMap.has(key) ? storageMap.get(key)! : null),
+    setItem: (key: string, value: string) => {
+      storageMap.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      storageMap.delete(key);
+    },
+    clear: () => {
+      storageMap.clear();
+    },
+  };
+
+  const prevWindowDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevFetchDesc = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+
+  const mockWindow: Record<string, unknown> = {
+    localStorage: mockLocalStorage,
+  };
+  if (opts.isDesktop) {
+    mockWindow.nomorParkirDesktop = {
+      isDesktop: true,
+      version: '1.0.0',
+      bridgeUrl: 'http://127.0.0.1:3001',
+    };
+  }
+
+  Object.defineProperty(globalThis, 'window', {
+    value: mockWindow,
+    configurable: true,
+    writable: true,
+  });
+
+  if (opts.navigatorUsb !== undefined) {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { usb: opts.navigatorUsb },
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  if (opts.fetchImpl !== undefined) {
+    Object.defineProperty(globalThis, 'fetch', {
+      value: opts.fetchImpl,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  return Promise.resolve()
+    .then(() => fn(storageMap))
+    .finally(() => {
+      if (prevWindowDesc) {
+        Object.defineProperty(globalThis, 'window', prevWindowDesc);
+      } else {
+        delete (globalThis as Record<string, unknown>).window;
+      }
+      if (opts.navigatorUsb !== undefined) {
+        if (prevNavDesc) {
+          Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+        } else {
+          delete (globalThis as Record<string, unknown>).navigator;
+        }
+      }
+      if (opts.fetchImpl !== undefined) {
+        if (prevFetchDesc) {
+          Object.defineProperty(globalThis, 'fetch', prevFetchDesc);
+        } else {
+          delete (globalThis as Record<string, unknown>).fetch;
+        }
+      }
+    });
+}
+
+test('Desktop App auto-redirects legacy saved webusb config to local_bridge and normalizes on save', async () => {
+  await withMockBrowserGlobals(
+    {
+      isDesktop: true,
+      initialStorage: {
+        nomor_parkir_printer_config: JSON.stringify({
+          mode: 'webusb',
+          paperWidth: '80mm',
+          venueName: 'PARKIR DESKTOP',
+          footerMessage: 'Terima kasih.',
+        }),
+      },
+    },
+    (storageMap) => {
+      assert.equal(hasSavedWebUsbModeOnDesktop(), true);
+
+      const loaded = loadPrinterConfig();
+      assert.equal(loaded.mode, 'local_bridge');
+      assert.equal(loaded.paperWidth, '80mm');
+      assert.equal(loaded.venueName, 'PARKIR DESKTOP');
+
+      savePrinterConfig({ ...loaded, mode: 'webusb' });
+      const persisted = JSON.parse(storageMap.get('nomor_parkir_printer_config') ?? '{}') as {
+        mode?: string;
+      };
+      assert.equal(persisted.mode, 'local_bridge');
+      assert.equal(hasSavedWebUsbModeOnDesktop(), false);
+    }
+  );
+});
+
+test('Desktop App connectWebUsbPrinter never calls navigator.usb.requestDevice and explains Local Hardware Bridge', async () => {
+  let requestDeviceCalled = false;
+  await withMockBrowserGlobals(
+    {
+      isDesktop: true,
+      navigatorUsb: {
+        requestDevice: async () => {
+          requestDeviceCalled = true;
+          throw new Error("Failed to execute 'requestDevice' on 'USB': No device selected.");
+        },
+        getDevices: async () => [],
+      },
+    },
+    async () => {
+      const res = await connectWebUsbPrinter();
+      assert.equal(requestDeviceCalled, false);
+      assert.equal(res.ok, false);
+      assert.match(res.message, /Local Hardware Bridge/i);
+      assert.doesNotMatch(res.message, /No device selected/i);
+    }
+  );
+});
+
+test('Desktop App connectPrinterDevice("webusb") redirects to Local Hardware Bridge status check', async () => {
+  const fetchedUrls: string[] = [];
+  await withMockBrowserGlobals(
+    {
+      isDesktop: true,
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        fetchedUrls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            printer: { mode: 'usb', target: 'POS-58 Thermal' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch,
+    },
+    async () => {
+      const res = await connectPrinterDevice('webusb');
+      assert.equal(res.ok, true);
+      assert.equal(fetchedUrls[0], 'http://127.0.0.1:3001/api/status');
+      assert.match(res.message, /dialihkan otomatis ke Local Hardware Bridge/i);
+      assert.match(res.message, /POS-58 Thermal/);
+    }
+  );
+});
+
+test('Desktop App printParkingTicket with mode webusb routes to Local Hardware Bridge without WebUSB', async () => {
+  let requestDeviceCalled = false;
+  const fetchedUrls: string[] = [];
+  await withMockBrowserGlobals(
+    {
+      isDesktop: true,
+      navigatorUsb: {
+        requestDevice: async () => {
+          requestDeviceCalled = true;
+          throw new Error("Failed to execute 'requestDevice' on 'USB': No device selected.");
+        },
+        getDevices: async () => [],
+      },
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        fetchedUrls.push(String(input));
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch,
+    },
+    async () => {
+      const res = await printParkingTicket(SAMPLE_ENTRY_TICKET, {
+        mode: 'webusb',
+        paperWidth: '58mm',
+        venueName: 'WISATA ALAM TELAGA BIRU',
+        footerMessage: 'Terima kasih.',
+      });
+      assert.equal(requestDeviceCalled, false);
+      assert.equal(res.ok, true);
+      assert.equal(fetchedUrls[0], 'http://127.0.0.1:3001/api/printer/print');
+      assert.match(res.message, /Local Hardware Bridge/i);
+    }
+  );
+});
+
+test('Browser mode preserves webusb config and maps NotFoundError / No device selected to friendly Indonesian message', async () => {
+  await withMockBrowserGlobals(
+    {
+      isDesktop: false,
+      initialStorage: {
+        nomor_parkir_printer_config: JSON.stringify({
+          mode: 'webusb',
+          paperWidth: '58mm',
+          venueName: 'PARKIR BROWSER',
+          footerMessage: 'Terima kasih.',
+        }),
+      },
+      navigatorUsb: {
+        requestDevice: async () => {
+          const err = new Error("Failed to execute 'requestDevice' on 'USB': No device selected.");
+          err.name = 'NotFoundError';
+          throw err;
+        },
+        getDevices: async () => [],
+      },
+    },
+    async () => {
+      assert.equal(hasSavedWebUsbModeOnDesktop(), false);
+      const loaded = loadPrinterConfig();
+      assert.equal(loaded.mode, 'webusb');
+
+      const res = await connectWebUsbPrinter();
+      assert.equal(res.ok, false);
+      assert.match(res.message, /Tidak ada Printer USB yang dipilih/i);
+      assert.doesNotMatch(res.message, /requestDevice/i);
+    }
+  );
 });

@@ -164,8 +164,25 @@ export async function disconnectPrinterDevice(): Promise<void> {
   }
 }
 
+export function hasSavedWebUsbModeOnDesktop(): boolean {
+  if (!isDesktopApp() || typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return false;
+    }
+    const parsed = JSON.parse(raw) as { mode?: unknown };
+    return parsed?.mode === 'webusb';
+  } catch {
+    return false;
+  }
+}
+
 export function loadPrinterConfig(): ThermalPrinterConfig {
-  const defaultMode: PrinterPrintMode = isDesktopApp() ? 'local_bridge' : 'webusb';
+  const desktop = isDesktopApp();
+  const defaultMode: PrinterPrintMode = desktop ? 'local_bridge' : 'webusb';
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -183,7 +200,7 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
 
     let resolvedMode: PrinterPrintMode = defaultMode;
     if (parsed.mode === 'webusb') {
-      resolvedMode = 'webusb';
+      resolvedMode = desktop ? 'local_bridge' : 'webusb';
     } else if (parsed.mode === 'bluetooth') {
       resolvedMode = 'bluetooth';
     } else if (parsed.mode === 'browser_kiosk') {
@@ -215,7 +232,9 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
 }
 
 export function savePrinterConfig(config: ThermalPrinterConfig): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  const effectiveConfig: ThermalPrinterConfig =
+    isDesktopApp() && config.mode === 'webusb' ? { ...config, mode: 'local_bridge' } : config;
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(effectiveConfig));
 }
 
 function escapeHtml(text: string): string {
@@ -261,6 +280,14 @@ export async function connectWebUsbPrinter(): Promise<{
   label?: string;
   message: string;
 }> {
+  if (isDesktopApp()) {
+    return {
+      ok: false,
+      message:
+        'Mode USB Direct (WebUSB) tidak didukung di NOMOR-PARKIR Desktop. Gunakan mode Local Hardware Bridge (127.0.0.1:3001) dan pilih printer USB di ikon System Tray → Pengaturan Lokal & PIN.',
+    };
+  }
+
   const nav = navigator as unknown as NavigatorWithUsb;
   if (!nav.usb) {
     return {
@@ -301,6 +328,16 @@ export async function connectWebUsbPrinter(): Promise<{
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : 'Koneksi USB dibatalkan.';
+    const isNoDeviceSelected =
+      (err instanceof Error && err.name === 'NotFoundError') ||
+      /no device selected/i.test(reason);
+    if (isNoDeviceSelected) {
+      return {
+        ok: false,
+        message:
+          'Tidak ada Printer USB yang dipilih. Pilih printer pada dialog browser atau gunakan mode Browser Print / Driver OS.',
+      };
+    }
     return {
       ok: false,
       message: `Gagal menghubungkan Printer USB (${reason}).`,
@@ -377,28 +414,34 @@ export async function connectBluetoothPrinter(): Promise<{
 export async function connectPrinterDevice(
   mode: PrinterPrintMode
 ): Promise<{ ok: boolean; label?: string; message: string }> {
-  if (mode === 'webusb') {
+  const redirectedFromWebUsb = mode === 'webusb' && isDesktopApp();
+  const effectiveMode: PrinterPrintMode = redirectedFromWebUsb ? 'local_bridge' : mode;
+
+  if (effectiveMode === 'webusb') {
     return connectWebUsbPrinter();
   }
-  if (mode === 'bluetooth') {
+  if (effectiveMode === 'bluetooth') {
     return connectBluetoothPrinter();
   }
-  if (mode === 'local_bridge') {
+  if (effectiveMode === 'local_bridge') {
     const status = await fetchBridgeStatus();
     if (!status) {
       return {
         ok: false,
-        message:
-          'Local Hardware Bridge (127.0.0.1:3001) belum terdeteksi. Pastikan NOMOR-PARKIR Desktop atau hardware-bridge sedang berjalan.',
+        message: redirectedFromWebUsb
+          ? 'Mode WebUSB dialihkan otomatis ke Local Hardware Bridge, namun bridge (127.0.0.1:3001) belum terdeteksi. Pastikan NOMOR-PARKIR Desktop sedang berjalan.'
+          : 'Local Hardware Bridge (127.0.0.1:3001) belum terdeteksi. Pastikan NOMOR-PARKIR Desktop atau hardware-bridge sedang berjalan.',
       };
     }
     return {
       ok: true,
       label: `Bridge (${status.printer.mode.toUpperCase()}: ${status.printer.target})`,
-      message: `Terhubung ke Local Hardware Bridge — Printer ${status.printer.mode.toUpperCase()} (${status.printer.target}).`,
+      message: redirectedFromWebUsb
+        ? `Mode WebUSB dialihkan otomatis ke Local Hardware Bridge — Printer ${status.printer.mode.toUpperCase()} (${status.printer.target}).`
+        : `Terhubung ke Local Hardware Bridge — Printer ${status.printer.mode.toUpperCase()} (${status.printer.target}).`,
     };
   }
-  if (mode === 'RAWBT') {
+  if (effectiveMode === 'RAWBT') {
     return {
       ok: true,
       label: 'RawBT Android Bridge',
@@ -729,7 +772,10 @@ export async function printParkingTicket(
   ticket: EscPosTicketPayload | PrintableTicketData,
   config: ThermalPrinterConfig = loadPrinterConfig()
 ): Promise<{ ok: boolean; message: string }> {
-  if (config.mode === 'local_bridge') {
+  const effectiveMode: PrinterPrintMode =
+    config.mode === 'webusb' && isDesktopApp() ? 'local_bridge' : config.mode;
+
+  if (effectiveMode === 'local_bridge') {
     const bytes = buildEscPosTicketBytes(ticket, config);
     const res = await printRawEscPosViaBridge(bytes, {
       ticket_number: ticket.ticketNumber,
@@ -739,14 +785,14 @@ export async function printParkingTicket(
     });
     return { ok: res.ok, message: res.message };
   }
-  if (config.mode === 'RAWBT') {
+  if (effectiveMode === 'RAWBT') {
     const res = printViaRawBT(ticket, config);
     return { ok: res.ok, message: res.message };
   }
-  if (config.mode === 'browser_kiosk') {
+  if (effectiveMode === 'browser_kiosk') {
     return printViaBrowserKiosk(ticket, config);
   }
-  if (config.mode === 'bluetooth') {
+  if (effectiveMode === 'bluetooth') {
     return printViaBluetooth(ticket, config);
   }
   return printViaWebUsb(ticket, config);

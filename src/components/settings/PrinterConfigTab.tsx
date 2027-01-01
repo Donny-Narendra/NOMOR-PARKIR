@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bluetooth,
@@ -15,11 +15,13 @@ import {
   connectPrinterDevice,
   disconnectPrinterDevice,
   getConnectedPrinterStatus,
+  hasSavedWebUsbModeOnDesktop,
   loadPrinterConfig,
   printParkingTicket,
   savePrinterConfig,
   type ConnectedPrinterStatus,
 } from '../../lib/printer';
+import { isDesktopApp } from '../../lib/hardwareBridge';
 import { formatRupiahPlain, type PrintableTicketData } from '../../lib/thermalEscPos';
 import {
   getOrCreateDevicePrefix,
@@ -38,6 +40,8 @@ const SAMPLE_TICKET_BASE: Omit<PrintableTicketData, 'ticketNumber'> = {
 };
 
 export const PrinterConfigTab: React.FC = () => {
+  const isDesktop = isDesktopApp();
+  const [wasWebUsbAutoRedirected] = useState<boolean>(() => hasSavedWebUsbModeOnDesktop());
   const [config, setConfig] = useState<ThermalPrinterConfig>(() => loadPrinterConfig());
   const [devicePrefixInput, setDevicePrefixInput] = useState<string>(() =>
     getOrCreateDevicePrefix()
@@ -49,6 +53,13 @@ export const PrinterConfigTab: React.FC = () => {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (wasWebUsbAutoRedirected) {
+      savePrinterConfig(config);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wasWebUsbAutoRedirected]);
 
   const activePreviewPrefix = isValidDevicePrefix(devicePrefixInput)
     ? devicePrefixInput.trim()
@@ -132,6 +143,14 @@ export const PrinterConfigTab: React.FC = () => {
   };
 
   const setMode = (mode: PrinterPrintMode): void => {
+    if (isDesktop && mode === 'webusb') {
+      setConfig((prev) => ({ ...prev, mode: 'local_bridge' }));
+      setFeedback({
+        ok: false,
+        text: 'Mode USB Direct (WebUSB) tidak tersedia di NOMOR-PARKIR Desktop. Gunakan Local Hardware Bridge (127.0.0.1:3001) dan pilih printer USB di ikon System Tray → Pengaturan Lokal & PIN.',
+      });
+      return;
+    }
     setConfig((prev) => ({ ...prev, mode }));
   };
 
@@ -173,6 +192,22 @@ export const PrinterConfigTab: React.FC = () => {
       <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Kiri: Form Konfigurasi */}
         <form className="lg:col-span-7 min-w-0 space-y-5" onSubmit={handleSave}>
+          {wasWebUsbAutoRedirected && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] text-xs text-[#78350F] flex items-start gap-2.5 leading-relaxed"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706] mt-0.5" />
+              <span>
+                Mode <strong>USB Direct (WebUSB)</strong> tidak didukung di{' '}
+                <strong>NOMOR-PARKIR Desktop</strong> karena aplikasi Desktop tidak menggunakan
+                dialog WebUSB browser. Konfigurasi printer Anda telah dialihkan otomatis ke{' '}
+                <strong>Local Hardware Bridge (127.0.0.1:3001)</strong>. Pilih printer USB Anda
+                melalui ikon <strong>System Tray → Pengaturan Lokal &amp; PIN</strong>.
+              </span>
+            </div>
+          )}
+
           {feedback && (
             <div
               role="status"
@@ -194,26 +229,38 @@ export const PrinterConfigTab: React.FC = () => {
             </span>
             <div className="grid grid-cols-1 gap-2.5">
               <label
-                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
-                  config.mode === 'webusb'
-                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
-                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 transition-colors ${
+                  isDesktop
+                    ? 'border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8] opacity-70 cursor-not-allowed'
+                    : config.mode === 'webusb'
+                      ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A] cursor-pointer'
+                      : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC] cursor-pointer'
                 }`}
               >
                 <input
                   type="radio"
                   name="printer-mode"
+                  disabled={isDesktop}
                   checked={config.mode === 'webusb'}
                   onChange={() => setMode('webusb')}
-                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                  className="text-[#2563EB] focus:ring-[#2563EB] disabled:cursor-not-allowed"
                 />
-                <Usb className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <Usb
+                  className={`w-4 h-4 shrink-0 ${isDesktop ? 'text-[#94A3B8]' : 'text-[#2563EB]'}`}
+                />
                 <div>
-                  <div className="text-sm font-semibold text-[#0F172A]">
-                    USB Direct (WebUSB — Desktop PC)
+                  <div className="text-sm font-semibold text-[#0F172A] flex flex-wrap items-center gap-2">
+                    <span>USB Direct (WebUSB — Desktop PC)</span>
+                    {isDesktop && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#D97706]/30">
+                        Tidak tersedia di Desktop App
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-[#475569]">
-                    Terhubung langsung ke printer thermal USB tanpa dialog COM port
+                    {isDesktop
+                      ? 'Khusus browser Chrome/Edge — di Aplikasi Desktop gunakan Local Hardware Bridge di bawah'
+                      : 'Terhubung langsung ke printer thermal USB tanpa dialog COM port'}
                   </div>
                 </div>
               </label>
@@ -285,8 +332,13 @@ export const PrinterConfigTab: React.FC = () => {
                 />
                 <Printer className="w-4 h-4 text-[#2563EB] shrink-0" />
                 <div>
-                  <div className="text-sm font-semibold text-[#0F172A]">
-                    Local Hardware Bridge (Desktop / 127.0.0.1:3001)
+                  <div className="text-sm font-semibold text-[#0F172A] flex flex-wrap items-center gap-2">
+                    <span>Local Hardware Bridge (Desktop / 127.0.0.1:3001)</span>
+                    {isDesktop && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#DBEAFE] text-[#1D4ED8] border border-[#2563EB]/30">
+                        Direkomendasikan di Desktop App
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-[#475569]">
                     Cetak langsung via NOMOR-PARKIR Desktop / Bridge (USB Windows, LAN TCP 9100,
