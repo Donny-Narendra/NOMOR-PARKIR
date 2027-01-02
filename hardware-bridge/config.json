@@ -6,7 +6,7 @@
   "reconnectIntervalMs": 3000,
   "printerMode": "usb",
   "usbPrinterName": "58mm Series Printer",
-  "lanPrinterHost": "192.168.1.200",
+  "lanPrinterHost": "127.0.0.1",
   "lanPrinterPort": 9100,
   "simulatorHost": "127.0.0.1",
   "simulatorPort": 9100,
