@@ -16,7 +16,7 @@ import {
 import { loadPrinterConfig, PRINTER_CONFIG_CHANGED_EVENT } from './lib/printer';
 import { DispenserKioskPage } from './pages/DispenserKioskPage';
 import { LoginPage } from './pages/LoginPage';
-import { PosWorkspacePage } from './pages/PosWorkspacePage';
+import { PosWorkspacePage, type AutoGateLastEntry } from './pages/PosWorkspacePage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
 import { ShiftsPage } from './pages/ShiftsPage';
@@ -132,6 +132,8 @@ const AuthenticatedWorkspace: React.FC = () => {
   );
   const [bridgeActive, setBridgeActive] = useState<boolean>(() => shouldAutoConnectBridge());
   const [autoGateToasts, setAutoGateToasts] = useState<AutoGateToast[]>([]);
+  const [lastAutoGateEntry, setLastAutoGateEntry] = useState<AutoGateLastEntry | null>(null);
+  const [lastAutoGateError, setLastAutoGateError] = useState<string | null>(null);
   const [isKioskScreenActive, setIsKioskScreenActive] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && window.location.pathname === '/dispenser') {
       return true;
@@ -373,12 +375,11 @@ const AuthenticatedWorkspace: React.FC = () => {
 
       const shift = activeShiftRef.current;
       if (!shift || shift.status !== 'OPEN') {
+        const msg = 'Buka Shift dulu agar tombol arcade dapat mencetak karcis!';
         bgEntryCooldownUntilRef.current = Date.now() + 1500;
+        setLastAutoGateError(msg);
         playErrorBeep();
-        pushAutoGateToast(
-          'warning',
-          'Buka Shift dulu agar tombol arcade dapat mencetak karcis!'
-        );
+        pushAutoGateToast('warning', msg);
         return;
       }
 
@@ -408,11 +409,10 @@ const AuthenticatedWorkspace: React.FC = () => {
           });
 
           if (!res.ok && !res.printed) {
+            const errMsg = 'Gagal cetak karcis di printer! Portal masuk tetap tertutup.';
+            setLastAutoGateError(errMsg);
             playErrorBeep();
-            pushAutoGateToast(
-              'error',
-              'Gagal cetak karcis di printer! Portal masuk tetap tertutup.'
-            );
+            pushAutoGateToast('error', errMsg);
             return;
           }
 
@@ -489,11 +489,10 @@ const AuthenticatedWorkspace: React.FC = () => {
               ) {
                 savedTx = await saveOfflineEntry();
               } else {
+                const errMsg = `Karcis #${ticketNumber} tercetak, tetapi gagal disimpan ke server: ${entryErr.message}`;
+                setLastAutoGateError(errMsg);
                 playErrorBeep();
-                pushAutoGateToast(
-                  'error',
-                  `Karcis #${ticketNumber} tercetak, tetapi gagal disimpan ke server: ${entryErr.message}`
-                );
+                pushAutoGateToast('error', errMsg);
                 return;
               }
             }
@@ -513,6 +512,14 @@ const AuthenticatedWorkspace: React.FC = () => {
             );
           }
 
+          setLastAutoGateEntry({
+            ticketNumber: savedTx.ticket_number,
+            entryTime: savedTx.entry_time,
+            gateOpened: res.gateOpened,
+            warning: res.ok ? null : res.message,
+          });
+          setLastAutoGateError(res.ok ? null : res.message);
+
           if (!res.ok) {
             playErrorBeep();
             pushAutoGateToast(
@@ -527,11 +534,10 @@ const AuthenticatedWorkspace: React.FC = () => {
             );
           }
         } catch {
+          const errMsg = 'Terjadi kendala saat memproses pintu masuk otomatis.';
+          setLastAutoGateError(errMsg);
           playErrorBeep();
-          pushAutoGateToast(
-            'error',
-            'Terjadi kendala saat memproses pintu masuk otomatis.'
-          );
+          pushAutoGateToast('error', errMsg);
         } finally {
           bgEntryCooldownUntilRef.current = Date.now() + cooldownMs;
           bgEntryProcessingRef.current = false;
@@ -749,6 +755,8 @@ const AuthenticatedWorkspace: React.FC = () => {
           isOnline={offlineSync.isOnline}
           lastSyncAt={offlineSync.lastSyncAt}
           initialParkedFilter={posParkedFilter}
+          lastAutoGateEntry={lastAutoGateEntry}
+          lastAutoGateError={lastAutoGateError}
           onParkedFilterChange={handleParkedFilterChange}
           onQueueChanged={offlineSync.refreshQueueCount}
           onActiveShiftChange={handleActiveShiftChange}

@@ -4,10 +4,14 @@ import {
   Banknote,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Crown,
+  DoorOpen,
   Printer,
   QrCode,
+  Radio,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -17,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CancelTicketModal } from '../components/CancelTicketModal';
+import { EmergencyGateModal } from '../components/EmergencyGateModal';
 import {
   LostTicketModal,
   type LostTicketSubmitPayload,
@@ -32,10 +37,12 @@ import { QrScannerModal } from '../components/QrScannerModal';
 import { offlineDb } from '../db/offlineDb';
 import { api, ApiClientError } from '../lib/api';
 import {
-  openExitGateViaBridge,
+  openExitGate,
   PARKED_LIST_CHANGED_EVENT,
   shouldAutoConnectBridge,
-} from '../lib/hardwareBridge';
+  subscribeBridgeStatus,
+  type BridgeConnectionState,
+} from '../services/hardwareBridgeClient';
 import { loadPrinterConfig, printParkingTicket } from '../lib/printer';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../lib/vehicleCache';
 import {
@@ -45,7 +52,9 @@ import {
   syncLocalDailySequence,
 } from '../utils/devicePrefix';
 import {
+  DISPENSER_CONFIG_CHANGED_EVENT,
   loadCachedLostTicketFine,
+  loadDispenserConfig,
   saveCachedLostTicketFine,
 } from '../utils/dispenserConfig';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
@@ -58,6 +67,9 @@ import {
 import { printViaRawBT } from '../utils/rawbtPrinter';
 import type {
   CancelReasonCategory,
+  DispenserDeviceConfig,
+  GateChannel,
+  HardwareBridgeStatus,
   ParkingTransaction,
   PaymentMethod,
   ShiftRecord,
@@ -65,12 +77,21 @@ import type {
   VehicleType,
 } from '../types/domain';
 
+export interface AutoGateLastEntry {
+  ticketNumber: string;
+  entryTime: string;
+  gateOpened: boolean;
+  warning: string | null;
+}
+
 interface PosWorkspacePageProps {
   userRole: UserRole;
   activeShift: ShiftRecord | null;
   isOnline: boolean;
   lastSyncAt: number;
   initialParkedFilter?: 'all' | 'overnight';
+  lastAutoGateEntry?: AutoGateLastEntry | null;
+  lastAutoGateError?: string | null;
   onParkedFilterChange?: (filter: 'all' | 'overnight') => void;
   onQueueChanged: () => Promise<void>;
   onActiveShiftChange: (shift: ShiftRecord | null) => void;
@@ -111,12 +132,25 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   isOnline,
   lastSyncAt,
   initialParkedFilter = 'all',
+  lastAutoGateEntry = null,
+  lastAutoGateError = null,
   onParkedFilterChange,
   onQueueChanged,
   onActiveShiftChange,
   onGoToShifts,
 }) => {
   const canBulkCancelDispenser = userRole === 'PENGAWAS' || userRole === 'ADMIN';
+  const [dispenserConfig, setDispenserConfig] = useState<DispenserDeviceConfig>(() =>
+    loadDispenserConfig()
+  );
+  const isAutoGateMode = dispenserConfig.deviceMode === 'AUTO_GATE_BRIDGE';
+  const isAutoOpenExitGate = isAutoGateMode && dispenserConfig.autoOpenExitGate;
+  const [bridgeWsState, setBridgeWsState] = useState<BridgeConnectionState>('disconnected');
+  const [bridgeStatus, setBridgeStatus] = useState<HardwareBridgeStatus | null>(null);
+  const [emergencyGateChannel, setEmergencyGateChannel] = useState<GateChannel | null>(null);
+  const [showManualEntryInAutoGate, setShowManualEntryInAutoGate] = useState<boolean>(false);
+  const [showManualOverrideShortcut, setShowManualOverrideShortcut] = useState<boolean>(false);
+
   const plateInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const entrySectionRef = useRef<HTMLElement | null>(null);
@@ -126,6 +160,17 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const prevInitialParkedFilterRef = useRef<'all' | 'overnight'>(initialParkedFilter);
   const prevLastSyncAtRef = useRef<number>(lastSyncAt);
   const reprintTimersRef = useRef<Map<string, number>>(new Map());
+  const isAutoGateModeRef = useRef<boolean>(isAutoGateMode);
+  isAutoGateModeRef.current = isAutoGateMode;
+
+  const focusExitSearchInput = useCallback((): void => {
+    if (!isAutoGateModeRef.current) {
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  }, []);
 
   // Master vehicles & active parked transactions
   const [vehicles, setVehicles] = useState<VehicleType[]>([]);
@@ -148,7 +193,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const [isSubmittingExit, setIsSubmittingExit] = useState<boolean>(false);
 
   const [mobileTab, setMobileTab] = useState<'entry' | 'exit'>(() =>
-    initialParkedFilter === 'overnight' ? 'exit' : 'entry'
+    initialParkedFilter === 'overnight' || loadDispenserConfig().deviceMode === 'AUTO_GATE_BRIDGE'
+      ? 'exit'
+      : 'entry'
   );
   const [parkedFilter, setParkedFilter] = useState<'all' | 'overnight' | 'dispenser'>(
     initialParkedFilter
@@ -198,7 +245,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     setParkedList(parked);
     setSelectedExitTx((prev) => {
       if (prev && parked.some((tx) => tx.id === prev.id)) return prev;
-      return parked[0] ?? null;
+      return isAutoGateModeRef.current ? null : (parked[0] ?? null);
     });
   }, []);
 
@@ -235,7 +282,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setParkedList(activeRes.transactions);
       setSelectedExitTx((prev) => {
         if (prev && activeRes.transactions.some((tx) => tx.id === prev.id)) return prev;
-        return activeRes.transactions[0] ?? null;
+        return isAutoGateModeRef.current ? null : (activeRes.transactions[0] ?? null);
       });
     } catch (err) {
       if (!(err instanceof ApiClientError)) {
@@ -255,11 +302,61 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     void loadInitialData();
   }, [loadInitialData]);
 
+  // Sinkronkan konfigurasi perangkat secara real-time (Mode 1 vs Mode 3 AUTO_GATE_BRIDGE)
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
-    const handleParkedChanged = (): void => {
+    const handleDispenserConfigChanged = (event: Event): void => {
+      const custom = event as CustomEvent<DispenserDeviceConfig>;
+      const nextCfg =
+        custom.detail && typeof custom.detail === 'object'
+          ? custom.detail
+          : loadDispenserConfig();
+      setDispenserConfig(nextCfg);
+    };
+    window.addEventListener(DISPENSER_CONFIG_CHANGED_EVENT, handleDispenserConfigChanged);
+    return () => {
+      window.removeEventListener(DISPENSER_CONFIG_CHANGED_EVENT, handleDispenserConfigChanged);
+    };
+  }, []);
+
+  // Berlangganan status WebSocket Hardware Bridge hanya saat Mode 3 (zero D1 polling)
+  useEffect(() => {
+    if (!isAutoGateMode) {
+      return;
+    }
+    setMobileTab('exit');
+    focusExitSearchInput();
+    return subscribeBridgeStatus((nextState, nextStatus) => {
+      setBridgeWsState(nextState);
+      setBridgeStatus(nextStatus);
+    });
+  }, [isAutoGateMode, focusExitSearchInput]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleParkedChanged = (event: Event): void => {
+      if (
+        event instanceof CustomEvent &&
+        event.detail &&
+        typeof event.detail === 'object' &&
+        'transaction' in event.detail
+      ) {
+        const detail = event.detail as { transaction?: ParkingTransaction };
+        const newTx = detail.transaction;
+        if (newTx && typeof newTx.id === 'string') {
+          setParkedList((prev) => {
+            if (prev.some((item) => item.id === newTx.id)) {
+              return prev;
+            }
+            return [newTx, ...prev];
+          });
+          return;
+        }
+      }
       void loadFromOfflineCache();
     };
     window.addEventListener(PARKED_LIST_CHANGED_EVENT, handleParkedChanged);
@@ -448,11 +545,12 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
   };
 
-  // Global keyboard shortcuts: [1-4] vehicle selection (Entry / Exit Opsi A / Edit), [F2] focus exit search, [Ctrl/Alt+Enter] quick pay
+  // Global keyboard shortcuts: [1-9] vehicle selection (Entry / Exit Opsi A / Edit), [F2] focus exit search, [Enter] / [Ctrl/Alt+Enter] quick pay
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (
         cancellingTx !== null ||
+        emergencyGateChannel !== null ||
         isQrScannerOpen ||
         isLostTicketOpen ||
         isBulkCancelModalOpen ||
@@ -485,12 +583,45 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       const activeEl = document.activeElement;
       const activeTag = activeEl?.tagName;
-      if (
+      const isEditableOrInput =
         activeTag === 'INPUT' ||
         activeTag === 'SELECT' ||
         activeTag === 'TEXTAREA' ||
-        (activeEl instanceof HTMLElement && activeEl.isContentEditable)
+        (activeEl instanceof HTMLElement && activeEl.isContentEditable);
+
+      if (
+        isAutoGateMode &&
+        e.key === 'Enter' &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        selectedExitTx !== null &&
+        !isEditableOrInput &&
+        activeTag !== 'BUTTON' &&
+        activeTag !== 'A'
       ) {
+        const missingVehicle =
+          selectedExitTx.vehicle_type_id === null && exitVehicleTypeId === null;
+        const matchedExitVeh =
+          exitVehicleTypeId !== null
+            ? (vehicles.find((v) => v.id === exitVehicleTypeId) ?? null)
+            : null;
+        const isDowngradeNow =
+          selectedExitTx.vehicle_type_id !== null &&
+          matchedExitVeh !== null &&
+          matchedExitVeh.id !== selectedExitTx.vehicle_type_id &&
+          matchedExitVeh.flat_rate < selectedExitTx.flat_rate;
+        const missingDowngrade = isDowngradeNow && downgradeReason.trim().length < 3;
+        const missingVip = paymentMethod === 'VIP' && !vipReason;
+        if (activeShift && !isSubmittingExit && !missingVehicle && !missingDowngrade && !missingVip) {
+          e.preventDefault();
+          completePaymentActionRef.current?.();
+        }
+        return;
+      }
+
+      if (isEditableOrInput) {
         return;
       }
 
@@ -506,7 +637,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       const shouldApplyToExit =
         selectedExitTx !== null &&
-        (isMobilePaymentOpen ||
+        (isAutoGateMode ||
+          isMobilePaymentOpen ||
           (!isFocusInEntry &&
             (selectedExitTx.vehicle_type_id === null ||
               isEditingExitVehicle ||
@@ -529,6 +661,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   }, [
     vehicles,
     cancellingTx,
+    emergencyGateChannel,
     isQrScannerOpen,
     isLostTicketOpen,
     isBulkCancelModalOpen,
@@ -537,10 +670,18 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     isMobilePaymentOpen,
     isEditingExitVehicle,
     mobileTab,
+    isAutoGateMode,
+    exitVehicleTypeId,
+    downgradeReason,
+    paymentMethod,
+    vipReason,
+    activeShift,
+    isSubmittingExit,
   ]);
 
   const handleEntrySubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
+    setShowManualOverrideShortcut(false);
     setFeedback(null);
 
     if (!activeShift) {
@@ -722,8 +863,40 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
   const isMissingDowngradeReason =
     isDowngradeCategory && downgradeReason.trim().length < 3;
 
+  const isMissingVipReason = paymentMethod === 'VIP' && !vipReason;
+
+  const triggerAutoExitGateAfterPayment = async (
+    ticketNumber: string,
+    defaultSuccessText: string
+  ): Promise<void> => {
+    const shouldOpen =
+      isAutoOpenExitGate || (!isAutoGateMode && shouldAutoConnectBridge());
+    if (!shouldOpen) {
+      setShowManualOverrideShortcut(false);
+      setFeedback({ ok: true, text: defaultSuccessText });
+      return;
+    }
+
+    const gateRes = await openExitGate();
+    if (!gateRes.ok) {
+      setShowManualOverrideShortcut(true);
+      setFeedback({
+        ok: false,
+        text: `Pembayaran ${ticketNumber} tersimpan, namun gagal mengirim sinyal buka portal — gunakan tombol Manual Override. (${gateRes.message})`,
+      });
+      return;
+    }
+
+    setShowManualOverrideShortcut(false);
+    setFeedback({
+      ok: true,
+      text: `${defaultSuccessText} Portal keluar (CH2) dibuka.`,
+    });
+  };
+
   const handleCompletePayment = async (): Promise<void> => {
     if (!selectedExitTx) return;
+    setShowManualOverrideShortcut(false);
     setFeedback(null);
 
     if (!activeShift) {
@@ -737,7 +910,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     if (selectedExitTx.vehicle_type_id === null && exitVehicleTypeId === null) {
       setFeedback({
         ok: false,
-        text: 'Jenis kendaraan wajib dipilih (shortcut 1–4) untuk karcis dispenser umum.',
+        text: 'Jenis kendaraan wajib dipilih (shortcut 1–9) untuk karcis dispenser umum.',
       });
       return;
     }
@@ -765,12 +938,13 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
     const saveOfflineExit = async (): Promise<void> => {
       const exitTime = new Date().toISOString();
-      await offlineDb.local_parked.delete(selectedExitTx.id);
+      const targetTx = selectedExitTx;
+      await offlineDb.local_parked.delete(targetTx.id);
       await offlineDb.sync_queue.add({
-        idempotencyKey: `exit:${selectedExitTx.id}`,
+        idempotencyKey: `exit:${targetTx.id}`,
         operation: 'PARKING_EXIT',
         payload: {
-          transaction_id: selectedExitTx.id,
+          transaction_id: targetTx.id,
           exit_time: exitTime,
           exit_shift_id: activeShift.id,
           payment_method: paymentMethod,
@@ -784,37 +958,36 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       });
       await onQueueChanged();
 
-      const remaining = parkedList.filter((item) => item.id !== selectedExitTx.id);
+      const remaining = parkedList.filter((item) => item.id !== targetTx.id);
       setParkedList(remaining);
-      setSelectedExitTx(remaining[0] ?? null);
+      setSelectedExitTx(isAutoGateMode ? null : (remaining[0] ?? null));
       if (
-        searchQuery.trim().toUpperCase() === selectedExitTx.ticket_number.toUpperCase()
+        isAutoGateMode ||
+        searchQuery.trim().toUpperCase() === targetTx.ticket_number.toUpperCase()
       ) {
         setSearchQuery('');
       }
       setVipReason('');
       setIsMobilePaymentOpen(false);
       setLastCompletedExit({
-        ticketNumber: selectedExitTx.ticket_number,
-        plateNumber: selectedExitTx.plate_number ?? '-',
+        ticketNumber: targetTx.ticket_number,
+        plateNumber: targetTx.plate_number ?? '-',
         vehicleName: effectiveExitVehicleName,
-        entryTimeFormatted: formatTicketDateTimeWib(selectedExitTx.entry_time),
+        entryTimeFormatted: formatTicketDateTimeWib(targetTx.entry_time),
         exitTimeFormatted: formatTicketDateTimeWib(exitTime),
         amount: paymentMethod === 'VIP' ? 0 : effectiveExitRate,
-        entrySource: selectedExitTx.entry_source,
+        entrySource: targetTx.entry_source,
         paymentMethod,
         isVip: paymentMethod === 'VIP',
         vipReason: paymentMethod === 'VIP' ? vipReason : null,
         receiptType: 'EXIT',
       });
 
-      setFeedback({
-        ok: true,
-        text: `Mode Offline: Pembayaran ${selectedExitTx.ticket_number} (${selectedExitTx.plate_number ?? '-'}) disimpan ke antrean sync.`,
-      });
-      if (shouldAutoConnectBridge()) {
-        void openExitGateViaBridge();
-      }
+      await triggerAutoExitGateAfterPayment(
+        targetTx.ticket_number,
+        `Mode Offline: Pembayaran ${targetTx.ticket_number} (${targetTx.plate_number ?? '-'}) disimpan ke antrean sync.`
+      );
+      focusExitSearchInput();
     };
 
     setIsSubmittingExit(true);
@@ -842,8 +1015,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
 
       const remaining = parkedList.filter((item) => item.id !== selectedExitTx.id);
       setParkedList(remaining);
-      setSelectedExitTx(remaining[0] ?? null);
+      setSelectedExitTx(isAutoGateMode ? null : (remaining[0] ?? null));
       if (
+        isAutoGateMode ||
         searchQuery.trim().toUpperCase() === selectedExitTx.ticket_number.toUpperCase()
       ) {
         setSearchQuery('');
@@ -866,17 +1040,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         receiptType: 'EXIT',
       });
 
-      setFeedback({
-        ok: true,
-        text: `Pembayaran ${res.transaction.ticket_number} (${res.transaction.plate_number ?? '-'}) selesai — ${
+      await triggerAutoExitGateAfterPayment(
+        res.transaction.ticket_number,
+        `Pembayaran ${res.transaction.ticket_number} (${res.transaction.plate_number ?? '-'}) selesai — ${
           res.transaction.payment_method === 'VIP'
             ? `Gratis / VIP (${res.transaction.vip_reason ?? '-'})`
             : formatRupiah(res.transaction.amount)
-        }.`,
-      });
-      if (shouldAutoConnectBridge()) {
-        void openExitGateViaBridge();
-      }
+        }.`
+      );
+      focusExitSearchInput();
     } catch (err) {
       if (!(err instanceof ApiClientError)) {
         await saveOfflineExit();
@@ -1070,6 +1242,9 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       setOfflineClaimTicket(null);
       setOfflineClaimError(null);
       setSearchQuery('');
+      if (isAutoGateMode) {
+        setSelectedExitTx(null);
+      }
       setLastCompletedExit({
         ticketNumber: payload.ticketNumber,
         plateNumber: '-',
@@ -1084,17 +1259,16 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         receiptType: 'EXIT',
       });
 
-      setFeedback({
-        ok: true,
-        text: `Mode Offline: Klaim manual karcis dispenser ${payload.ticketNumber} (${matchedVehicle?.name ?? '-'}) disimpan ke antrean sync.`,
-      });
-      if (shouldAutoConnectBridge()) {
-        void openExitGateViaBridge();
-      }
+      await triggerAutoExitGateAfterPayment(
+        payload.ticketNumber,
+        `Mode Offline: Klaim manual karcis dispenser ${payload.ticketNumber} (${matchedVehicle?.name ?? '-'}) disimpan ke antrean sync.`
+      );
+      focusExitSearchInput();
     };
 
     setIsSubmittingOfflineClaim(true);
     setOfflineClaimError(null);
+    setShowManualOverrideShortcut(false);
     setFeedback(null);
     try {
       if (!isOnline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
@@ -1120,13 +1294,16 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
           item.ticket_number.toUpperCase() !== res.transaction.ticket_number.toUpperCase()
       );
       setParkedList(remaining);
-      setSelectedExitTx((prev) =>
-        prev &&
-        (prev.id === res.transaction.id ||
-          prev.ticket_number.toUpperCase() === res.transaction.ticket_number.toUpperCase())
+      setSelectedExitTx((prev) => {
+        if (isAutoGateMode) {
+          return null;
+        }
+        return prev &&
+          (prev.id === res.transaction.id ||
+            prev.ticket_number.toUpperCase() === res.transaction.ticket_number.toUpperCase())
           ? (remaining[0] ?? null)
-          : prev
-      );
+          : prev;
+      });
 
       if (res.activeShift) {
         onActiveShiftChange(res.activeShift);
@@ -1151,17 +1328,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         receiptType: 'EXIT',
       });
 
-      setFeedback({
-        ok: true,
-        text: `Klaim manual karcis dispenser ${res.transaction.ticket_number} (${res.transaction.vehicle_name ?? '-'}) selesai — ${
+      await triggerAutoExitGateAfterPayment(
+        res.transaction.ticket_number,
+        `Klaim manual karcis dispenser ${res.transaction.ticket_number} (${res.transaction.vehicle_name ?? '-'}) selesai — ${
           res.transaction.payment_method === 'VIP'
             ? `Gratis / VIP (${res.transaction.vip_reason ?? '-'})`
             : formatRupiah(res.transaction.amount)
-        }.`,
-      });
-      if (shouldAutoConnectBridge()) {
-        void openExitGateViaBridge();
-      }
+        }.`
+      );
+      focusExitSearchInput();
     } catch (err) {
       if (!(err instanceof ApiClientError)) {
         await queueOfflineClaim();
@@ -1273,6 +1448,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
     }
 
     setIsSubmittingLostTicket(true);
+    setShowManualOverrideShortcut(false);
     setFeedback(null);
     try {
       const res = await api.parking.lostTicket({
@@ -1290,8 +1466,15 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
       const remaining = parkedList.filter((item) => item.id !== res.transaction.id);
       setParkedList(remaining);
       setSelectedExitTx((prev) =>
-        prev && prev.id === res.transaction.id ? (remaining[0] ?? null) : prev
+        isAutoGateMode
+          ? null
+          : prev && prev.id === res.transaction.id
+            ? (remaining[0] ?? null)
+            : prev
       );
+      if (isAutoGateMode) {
+        setSearchQuery('');
+      }
 
       if (res.activeShift) {
         onActiveShiftChange(res.activeShift);
@@ -1322,15 +1505,13 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
         printNotice = ` ${printRes.message}`;
       }
 
-      setFeedback({
-        ok: true,
-        text: `Karcis hilang ${res.transaction.plate_number ?? payload.plateNumber} (${res.transaction.ticket_number}) diproses — ${formatRupiah(res.transaction.amount)}${
+      await triggerAutoExitGateAfterPayment(
+        res.transaction.ticket_number,
+        `Karcis hilang ${res.transaction.plate_number ?? payload.plateNumber} (${res.transaction.ticket_number}) diproses — ${formatRupiah(res.transaction.amount)}${
           res.matched_dispenser_ticket ? ' (menutup 1 karcis dispenser tertua hari ini)' : ''
-        }.${printNotice}`,
-      });
-      if (shouldAutoConnectBridge()) {
-        void openExitGateViaBridge();
-      }
+        }.${printNotice}`
+      );
+      focusExitSearchInput();
     } catch (err) {
       setFeedback({
         ok: false,
@@ -1484,12 +1665,12 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                   : 'Ubah Kategori Kendaraan'}
               </span>
               <span className="text-[11px] font-medium text-[#475569]">
-                Tekan [1–4] atau ketuk
+                Tekan [1–9] atau ketuk
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {vehicles.slice(0, 4).map((vehicle) => {
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {vehicles.map((vehicle) => {
                 const isSelected = exitVehicleTypeId === vehicle.id;
                 return (
                   <button
@@ -1666,7 +1847,8 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             isSubmittingExit ||
             !activeShift ||
             isMissingOptionACategory ||
-            isMissingDowngradeReason
+            isMissingDowngradeReason ||
+            isMissingVipReason
           }
           onClick={() => void handleCompletePayment()}
           className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1679,12 +1861,17 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
                 ? 'Pilih Jenis Kendaraan Dahulu'
                 : isMissingDowngradeReason
                   ? 'Isi Alasan Penurunan Kategori'
-                  : 'Selesaikan Pembayaran'}
+                  : isMissingVipReason
+                    ? 'Pilih Alasan Gratis / VIP'
+                    : isAutoOpenExitGate
+                      ? 'Sudah Dibayar & Buka Portal Keluar'
+                      : 'Selesaikan Pembayaran'}
             {!isSubmittingExit &&
               !isMissingOptionACategory &&
-              !isMissingDowngradeReason && (
+              !isMissingDowngradeReason &&
+              !isMissingVipReason && (
                 <span className="hidden lg:inline text-xs font-semibold opacity-80 ml-1">
-                  [Ctrl+Enter]
+                  {isAutoOpenExitGate ? '[Enter]' : '[Ctrl+Enter]'}
                 </span>
               )}
           </span>
@@ -1732,17 +1919,29 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             <span>{feedback.text}</span>
           </div>
 
-          {lastCompletedExit && (
-            <button
-              type="button"
-              disabled={isPrintingExit}
-              onClick={() => void handlePrintExitReceipt()}
-              className="min-h-[38px] px-3.5 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-60"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{isPrintingExit ? 'Mencetak...' : 'Cetak Struk Keluar'}</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {showManualOverrideShortcut && (
+              <button
+                type="button"
+                onClick={() => setEmergencyGateChannel('CH2')}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+              >
+                <DoorOpen className="w-3.5 h-3.5" />
+                <span>Manual Override CH2</span>
+              </button>
+            )}
+            {lastCompletedExit && (
+              <button
+                type="button"
+                disabled={isPrintingExit}
+                onClick={() => void handlePrintExitReceipt()}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-60"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{isPrintingExit ? 'Mencetak...' : 'Cetak Struk Keluar'}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1757,7 +1956,7 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               : 'text-[#475569] hover:text-[#0F172A]'
           }`}
         >
-          Kendaraan Masuk
+          {isAutoGateMode ? 'Status Masuk' : 'Kendaraan Masuk'}
         </button>
         <button
           type="button"
@@ -1768,113 +1967,343 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
               : 'text-[#475569] hover:text-[#0F172A]'
           }`}
         >
-          Kendaraan Keluar ({parkedList.length})
+          {isAutoGateMode
+            ? `Keluar (${parkedList.length})`
+            : `Kendaraan Keluar (${parkedList.length})`}
         </button>
       </div>
 
-      {/* Split View 2 Kolom di Desktop (lg: 45%/55%), Tabbed di < lg */}
+      {/* Split View 2 Kolom di Desktop: Mode 1 (5/7) vs Mode 3 AUTO_GATE_BRIDGE (4/8) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* PANEL KIRI (45% -> 5 cols): Kendaraan Masuk (Entry) */}
+        {/* PANEL KIRI */}
         <section
           ref={entrySectionRef}
-          className={`${
-            mobileTab === 'entry' ? 'block' : 'hidden'
-          } lg:block lg:col-span-5 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden`}
+          className={`${mobileTab === 'entry' ? 'block' : 'hidden'} lg:block ${
+            isAutoGateMode ? 'lg:col-span-4' : 'lg:col-span-5'
+          } bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden`}
         >
-          <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <Ticket className="w-5 h-5 text-[#2563EB]" />
-              <h2 className="font-headline text-base font-bold text-[#0F172A]">
-                Kendaraan Masuk (Entry)
-              </h2>
-            </div>
-            <span className="text-xs font-medium text-[#475569]">Tarif Flat</span>
-          </div>
-
-          <form className="p-4 sm:p-6 space-y-5" onSubmit={(e) => void handleEntrySubmit(e)}>
-            <div>
-              <label
-                htmlFor="entry-plate-input"
-                className="block text-sm font-semibold text-[#0F172A] mb-2"
-              >
-                Plat Nomor Kendaraan
-              </label>
-              <input
-                ref={plateInputRef}
-                id="entry-plate-input"
-                type="text"
-                autoFocus
-                value={plateNumber}
-                onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
-                placeholder="B 1234 XYZ"
-                className="w-full min-h-[56px] sm:min-h-[60px] px-4 rounded-lg border-2 border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-semibold text-[#0F172A]">Pilih Jenis Kendaraan</span>
-                <span className="hidden lg:inline text-xs text-[#475569]">
-                  Tekan shortcut [1–4]
+          {isAutoGateMode ? (
+            <>
+              <div className="px-4 sm:px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Radio
+                    className={`w-5 h-5 shrink-0 ${
+                      bridgeWsState === 'connected' ? 'text-[#16A34A]' : 'text-[#DC2626]'
+                    }`}
+                  />
+                  <h2 className="font-headline text-sm sm:text-base font-bold text-[#0F172A] truncate">
+                    Status Pintu Masuk Otomatis
+                  </h2>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 border ${
+                    bridgeWsState === 'connected'
+                      ? 'bg-[#DCFCE7] border-[#16A34A]/40 text-[#14532D]'
+                      : bridgeWsState === 'connecting'
+                        ? 'bg-[#FEF3C7] border-[#D97706]/40 text-[#92400E]'
+                        : 'bg-[#FEF2F2] border-[#DC2626]/40 text-[#991B1B]'
+                  }`}
+                >
+                  {bridgeWsState === 'connected'
+                    ? 'ONLINE'
+                    : bridgeWsState === 'connecting'
+                      ? 'MENGHUBUNGKAN'
+                      : 'TERPUTUS'}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                {vehicles.slice(0, 4).map((vehicle) => {
-                  const isSelected = selectedVehicleId === vehicle.id;
-                  return (
-                    <button
-                      key={vehicle.id}
-                      type="button"
-                      onClick={() => setSelectedVehicleId(vehicle.id)}
-                      className={`relative min-h-[84px] sm:min-h-[88px] p-3.5 sm:p-4 rounded-lg text-left transition-all flex flex-col justify-between ${
-                        isSelected
-                          ? 'border-2 border-[#2563EB] bg-[#EFF6FF]'
-                          : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
+              <div className="p-4 sm:p-5 space-y-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                    <span className="font-semibold text-[#475569]">Local Hardware Bridge</span>
+                    <span
+                      className={`font-bold ${
+                        bridgeWsState === 'connected'
+                          ? 'text-[#15803D]'
+                          : bridgeWsState === 'connecting'
+                            ? 'text-[#B45309]'
+                            : 'text-[#DC2626]'
                       }`}
                     >
-                      <span
-                        className={`hidden lg:inline-flex absolute top-2.5 right-2.5 items-center justify-center min-w-[26px] h-6 px-1.5 rounded font-mono-tabular text-xs font-bold border ${
-                          isSelected
-                            ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                            : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                      {bridgeWsState === 'connected'
+                        ? 'Terhubung'
+                        : bridgeWsState === 'connecting'
+                          ? 'Menghubungkan...'
+                          : 'Terputus'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                    <span className="font-semibold text-[#475569]">Tombol Arcade (Arduino)</span>
+                    <span
+                      className={`font-mono-tabular font-bold truncate ${
+                        bridgeStatus?.arduino.connected ? 'text-[#15803D]' : 'text-[#DC2626]'
+                      }`}
+                    >
+                      {bridgeStatus?.arduino.connected
+                        ? bridgeStatus.arduino.activePort || 'Aktif'
+                        : 'Terputus'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                    <span className="font-semibold text-[#475569]">Printer Thermal</span>
+                    <span className="font-bold text-[#0F172A] truncate max-w-[170px]">
+                      {bridgeStatus?.printer
+                        ? `${bridgeStatus.printer.mode.toUpperCase()} • ${
+                            bridgeStatus.printer.usbPrinterName || bridgeStatus.printer.target || '-'
+                          }`
+                        : 'Belum Terdeteksi'}
+                    </span>
+                  </div>
+                </div>
+
+                {lastAutoGateError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-[#FEF2F2] border border-[#DC2626]/40 text-xs font-semibold text-[#991B1B] flex items-start gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626] mt-0.5" />
+                    <span className="min-w-0 leading-relaxed">{lastAutoGateError}</span>
+                  </div>
+                )}
+
+                <div className="p-3.5 rounded-lg border border-[#2563EB]/25 bg-[#EFF6FF]/60 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#1E3A8A]">
+                    Karcis Terakhir Otomatis
+                  </p>
+                  {lastAutoGateEntry ? (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-mono-tabular text-2xl font-extrabold tracking-wider text-[#0F172A]">
+                          #{lastAutoGateEntry.ticketNumber}
+                        </span>
+                        <span className="font-mono-tabular text-xs font-semibold text-[#475569]">
+                          {formatTicketDateTimeWib(lastAutoGateEntry.entryTime)}
+                        </span>
+                      </div>
+                      <p
+                        className={`text-xs font-semibold ${
+                          lastAutoGateEntry.gateOpened && !lastAutoGateEntry.warning
+                            ? 'text-[#15803D]'
+                            : 'text-[#B45309]'
                         }`}
                       >
-                        [{vehicle.shortcut_key}]
-                      </span>
+                        {lastAutoGateEntry.warning
+                          ? lastAutoGateEntry.warning
+                          : lastAutoGateEntry.gateOpened
+                            ? 'Portal Masuk (CH1) terbuka'
+                            : 'Karcis tercetak (status CH1 tidak diketahui)'}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs font-medium text-[#475569]">
+                      Menunggu tekanan tombol arcade di pintu masuk...
+                    </p>
+                  )}
+                </div>
 
-                      <span className="text-sm font-bold text-[#0F172A] lg:pr-8">
-                        {vehicle.name}
-                      </span>
-                      <span className="font-mono-tabular text-base font-extrabold text-[#2563EB] mt-1">
-                        {formatRupiah(vehicle.flat_rate)}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="space-y-2 pt-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                    Buka Portal Darurat (Audit Wajib)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyGateChannel('CH1')}
+                    className="w-full min-h-[44px] px-3.5 rounded-lg border-2 border-[#D97706]/60 bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#78350F] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <DoorOpen className="w-4 h-4 shrink-0 text-[#D97706]" />
+                    <span>Buka Portal Darurat Masuk (CH1)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmergencyGateChannel('CH2')}
+                    className="w-full min-h-[44px] px-3.5 rounded-lg border-2 border-[#DC2626]/50 bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <DoorOpen className="w-4 h-4 shrink-0 text-[#DC2626]" />
+                    <span>Buka Portal Darurat Keluar (CH2)</span>
+                  </button>
+                </div>
+
+                <div className="border-t border-[#E2E8F0] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualEntryInAutoGate((prev) => !prev)}
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-xs font-bold text-[#334155] flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <span>Input Masuk Manual (Cadangan)</span>
+                    {showManualEntryInAutoGate ? (
+                      <ChevronUp className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+
+                  {showManualEntryInAutoGate && (
+                    <form
+                      className="pt-4 space-y-4"
+                      onSubmit={(e) => void handleEntrySubmit(e)}
+                    >
+                      <div>
+                        <label
+                          htmlFor="entry-plate-input"
+                          className="block text-xs font-semibold text-[#0F172A] mb-1.5"
+                        >
+                          Plat Nomor Kendaraan
+                        </label>
+                        <input
+                          ref={plateInputRef}
+                          id="entry-plate-input"
+                          type="text"
+                          value={plateNumber}
+                          onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
+                          placeholder="B 1234 XYZ"
+                          className="w-full min-h-[48px] px-3.5 rounded-lg border-2 border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular text-lg font-extrabold uppercase tracking-wider text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        {vehicles.map((vehicle) => {
+                          const isSelected = selectedVehicleId === vehicle.id;
+                          return (
+                            <button
+                              key={vehicle.id}
+                              type="button"
+                              onClick={() => setSelectedVehicleId(vehicle.id)}
+                              className={`min-h-[58px] p-2.5 rounded-lg text-left transition-all ${
+                                isSelected
+                                  ? 'border-2 border-[#2563EB] bg-[#EFF6FF]'
+                                  : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-bold text-[#0F172A] truncate">
+                                  {vehicle.name}
+                                </span>
+                              </div>
+                              <span className="font-mono-tabular text-xs font-extrabold text-[#2563EB]">
+                                {formatRupiah(vehicle.flat_rate)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isSubmittingEntry || !activeShift}
+                        className="w-full min-h-[44px] px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>
+                          {isSubmittingEntry ? 'Mencetak Karcis...' : 'Cetak Karcis Manual'}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+                </div>
               </div>
-            </div>
+            </>
+          ) : (
+            <>
+              <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Ticket className="w-5 h-5 text-[#2563EB]" />
+                  <h2 className="font-headline text-base font-bold text-[#0F172A]">
+                    Kendaraan Masuk (Entry)
+                  </h2>
+                </div>
+                <span className="text-xs font-medium text-[#475569]">Tarif Flat</span>
+              </div>
 
-            <button
-              type="submit"
-              disabled={isSubmittingEntry || !activeShift}
-              className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              <Printer className="w-5 h-5" />
-              <span>
-                {isSubmittingEntry ? 'Mencetak Karcis...' : 'Cetak Karcis Masuk'}
-                {!isSubmittingEntry && <span className="hidden lg:inline"> [Enter]</span>}
-              </span>
-            </button>
-          </form>
+              <form className="p-4 sm:p-6 space-y-5" onSubmit={(e) => void handleEntrySubmit(e)}>
+                <div>
+                  <label
+                    htmlFor="entry-plate-input"
+                    className="block text-sm font-semibold text-[#0F172A] mb-2"
+                  >
+                    Plat Nomor Kendaraan
+                  </label>
+                  <input
+                    ref={plateInputRef}
+                    id="entry-plate-input"
+                    type="text"
+                    autoFocus={!isAutoGateMode}
+                    value={plateNumber}
+                    onChange={(e) => setPlateNumber(e.target.value.toUpperCase())}
+                    placeholder="B 1234 XYZ"
+                    className="w-full min-h-[56px] sm:min-h-[60px] px-4 rounded-lg border-2 border-[#E2E8F0] bg-[#F8FAFC] font-mono-tabular text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB] focus:bg-[#FFFFFF]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-semibold text-[#0F172A]">
+                      Pilih Jenis Kendaraan
+                    </span>
+                    <span className="hidden lg:inline text-xs text-[#475569]">
+                      Tekan shortcut [1–4]
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    {vehicles.slice(0, 4).map((vehicle) => {
+                      const isSelected = selectedVehicleId === vehicle.id;
+                      return (
+                        <button
+                          key={vehicle.id}
+                          type="button"
+                          onClick={() => setSelectedVehicleId(vehicle.id)}
+                          className={`relative min-h-[84px] sm:min-h-[88px] p-3.5 sm:p-4 rounded-lg text-left transition-all flex flex-col justify-between ${
+                            isSelected
+                              ? 'border-2 border-[#2563EB] bg-[#EFF6FF]'
+                              : 'border border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <span
+                            className={`hidden lg:inline-flex absolute top-2.5 right-2.5 items-center justify-center min-w-[26px] h-6 px-1.5 rounded font-mono-tabular text-xs font-bold border ${
+                              isSelected
+                                ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                                : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                            }`}
+                          >
+                            [{vehicle.shortcut_key}]
+                          </span>
+
+                          <span className="text-sm font-bold text-[#0F172A] lg:pr-8">
+                            {vehicle.name}
+                          </span>
+                          <span className="font-mono-tabular text-base font-extrabold text-[#2563EB] mt-1">
+                            {formatRupiah(vehicle.flat_rate)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingEntry || !activeShift}
+                  className="w-full min-h-[48px] px-5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-headline font-bold text-base inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <Printer className="w-5 h-5" />
+                  <span>
+                    {isSubmittingEntry ? 'Mencetak Karcis...' : 'Cetak Karcis Masuk'}
+                    {!isSubmittingEntry && <span className="hidden lg:inline"> [Enter]</span>}
+                  </span>
+                </button>
+              </form>
+            </>
+          )}
         </section>
 
-        {/* PANEL KANAN (55% -> 7 cols): Kendaraan Keluar & Pembayaran (Exit) */}
+        {/* PANEL KANAN: Mode 1 (7 cols) vs Mode 3 AUTO_GATE_BRIDGE (8 cols) */}
         <section
           ref={exitSectionRef}
-          className={`${
-            mobileTab === 'exit' ? 'flex' : 'hidden'
-          } lg:flex lg:col-span-7 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex-col`}
+          className={`${mobileTab === 'exit' ? 'flex' : 'hidden'} lg:flex ${
+            isAutoGateMode ? 'lg:col-span-8' : 'lg:col-span-7'
+          } bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden flex-col`}
         >
           <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8F0] space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2500,6 +2929,23 @@ export const PosWorkspacePage: React.FC<PosWorkspacePageProps> = ({
             }
           }}
           onSubmit={handleOfflineClaimSubmit}
+        />
+      )}
+
+      {emergencyGateChannel !== null && (
+        <EmergencyGateModal
+          channel={emergencyGateChannel}
+          activeShift={activeShift}
+          isOnline={isOnline}
+          onClose={() => {
+            setEmergencyGateChannel(null);
+            focusExitSearchInput();
+          }}
+          onQueueChanged={onQueueChanged}
+          onCompleted={(result) => {
+            setShowManualOverrideShortcut(false);
+            setFeedback(result);
+          }}
         />
       )}
 
