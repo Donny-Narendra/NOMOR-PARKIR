@@ -79,6 +79,15 @@ function readDailySequenceState(): DailySequenceState | null {
   return null;
 }
 
+export function peekNextDailyTicketNumber(now: Date = new Date()): string {
+  const todayKey = formatLocalDateKey(now);
+  const current = readDailySequenceState();
+  const baseSeq = current && current.date === todayKey ? current.seq : 0;
+  const nextSeq = Math.min(9999, baseSeq + 1);
+  const prefix = getOrCreateDevicePrefix();
+  return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+}
+
 export function getNextDailyTicketNumber(now: Date = new Date()): string {
   const todayKey = formatLocalDateKey(now);
   const current = readDailySequenceState();

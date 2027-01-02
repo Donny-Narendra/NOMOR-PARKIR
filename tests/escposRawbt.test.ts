@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildEscPosCode128Bytes,
   buildEscPosQrCodeBytes,
   buildEscPosTicket,
   ESC_POS_ALIGN_CENTER,
   ESC_POS_ALIGN_LEFT,
   ESC_POS_BOLD_OFF,
   ESC_POS_BOLD_ON,
+  ESC_POS_CODE128_HEIGHT,
+  ESC_POS_CODE128_HRI_NONE,
+  ESC_POS_CODE128_WIDTH,
   ESC_POS_FEED_LINES,
   ESC_POS_INIT,
   ESC_POS_NORMAL_SIZE,
@@ -14,6 +18,7 @@ import {
   ESC_POS_TRIPLE_SIZE_ON,
   type EscPosTicketPayload,
 } from '../src/utils/escposBuilder';
+import { shouldAutoConnectBridge } from '../src/services/hardwareBridgeClient';
 import {
   buildBrowserPrintReceiptHtml,
   connectPrinterDevice,
@@ -801,6 +806,111 @@ test('Browser mode preserves webusb config and maps NotFoundError / No device se
       assert.equal(res.ok, false);
       assert.match(res.message, /Tidak ada Printer USB yang dipilih/i);
       assert.doesNotMatch(res.message, /requestDevice/i);
+    }
+  );
+});
+
+test('escposBuilder supports barcodeMode code128 (GS k 73 {B) and both (QR + Code 128)', () => {
+  const ticketCode = '110004';
+  const ticketBytes = Array.from(new TextEncoder().encode(ticketCode));
+  const code128Header = [0x1d, 0x6b, 0x49];
+  const code128SetBSeq = [
+    ...ESC_POS_CODE128_HEIGHT,
+    ...ESC_POS_CODE128_WIDTH,
+    ...ESC_POS_CODE128_HRI_NONE,
+    0x1d,
+    0x6b,
+    0x49,
+    ticketBytes.length + 2,
+    0x7b,
+    0x42,
+    ...ticketBytes,
+  ];
+  const qrPrefix = [0x1d, 0x28, 0x6b];
+
+  assert.deepEqual(Array.from(buildEscPosCode128Bytes(ticketCode)), code128SetBSeq);
+
+  const code128Only = buildEscPosTicket(SAMPLE_ENTRY_TICKET, {
+    paperWidth: '58mm',
+    venueName: 'Wisata Alam Telaga Biru',
+    footerMessage: 'Simpan karcis ini.',
+    barcodeMode: 'code128',
+  });
+  assert.ok(containsSubsequence(code128Only, code128Header));
+  assert.ok(containsSubsequence(code128Only, code128SetBSeq));
+  assert.ok(!containsSubsequence(code128Only, qrPrefix));
+
+  const bothMode = buildEscPosTicket(SAMPLE_ENTRY_TICKET, {
+    paperWidth: '80mm',
+    venueName: 'Wisata Alam Telaga Biru',
+    footerMessage: 'Simpan karcis ini.',
+    barcodeMode: 'both',
+  });
+  const qrIdx = findSubsequenceIndex(bothMode, buildExpectedEscPosQrSequence(ticketCode, 6));
+  const code128Idx = findSubsequenceIndex(bothMode, code128SetBSeq);
+  assert.ok(qrIdx !== -1, 'Expected QR sequence in barcodeMode both');
+  assert.ok(code128Idx !== -1, 'Expected Code 128 sequence in barcodeMode both');
+  assert.ok(code128Idx > qrIdx, 'Expected Code 128 after QR in barcodeMode both');
+});
+
+test('loadPrinterConfig and shouldAutoConnectBridge normalize legacy local_bridge and detect AUTO_GATE_BRIDGE', async () => {
+  await withMockBrowserGlobals(
+    {
+      isDesktop: false,
+      initialStorage: {
+        nomor_parkir_printer_config: JSON.stringify({
+          mode: 'local_bridge',
+          paperWidth: '58mm',
+          venueName: 'LEGACY BRIDGE SITE',
+          footerMessage: 'Simpan karcis.',
+        }),
+      },
+    },
+    () => {
+      const loaded = loadPrinterConfig();
+      assert.equal(loaded.mode, 'HARDWARE_BRIDGE');
+      assert.equal(loaded.barcodeMode, 'qr');
+      assert.equal(shouldAutoConnectBridge(), true);
+    }
+  );
+
+  await withMockBrowserGlobals(
+    {
+      isDesktop: false,
+      initialStorage: {
+        nomor_parkir_printer_config: JSON.stringify({
+          mode: 'browser_kiosk',
+          paperWidth: '58mm',
+          venueName: 'BROWSER SITE',
+          footerMessage: 'Simpan karcis.',
+        }),
+        nomor_parkir_dispenser_config: JSON.stringify({
+          deviceMode: 'AUTO_GATE_BRIDGE',
+        }),
+      },
+    },
+    () => {
+      assert.equal(shouldAutoConnectBridge(), true);
+    }
+  );
+
+  await withMockBrowserGlobals(
+    {
+      isDesktop: false,
+      initialStorage: {
+        nomor_parkir_printer_config: JSON.stringify({
+          mode: 'browser_kiosk',
+          paperWidth: '58mm',
+          venueName: 'STAFF SITE',
+          footerMessage: 'Simpan karcis.',
+        }),
+        nomor_parkir_dispenser_config: JSON.stringify({
+          deviceMode: 'STAFF',
+        }),
+      },
+    },
+    () => {
+      assert.equal(shouldAutoConnectBridge(), false);
     }
   );
 });

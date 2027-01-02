@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  clampAutoGateCooldownSeconds,
   clampCooldownSeconds,
   clampPaperRollCapacity,
   DEFAULT_DISPENSER_CONFIG,
@@ -16,6 +17,12 @@ import {
   saveCachedLostTicketFine,
   saveDispenserConfig,
 } from '../src/utils/dispenserConfig';
+import {
+  DAILY_SEQ_STORAGE_KEY,
+  getNextDailyTicketNumber,
+  peekNextDailyTicketNumber,
+  setDevicePrefix,
+} from '../src/utils/devicePrefix';
 import type { DispenserDeviceConfig } from '../src/types/domain';
 
 class MemoryStorage implements Storage {
@@ -78,6 +85,11 @@ test('DEFAULT_DISPENSER_CONFIG and loadDispenserConfig fallback values match spe
     darkIdleMode: true,
     paperRollCapacity: 600,
     paperRollUsed: 0,
+    autoUseBridgePrinter: true,
+    autoPrintAndOpenEntry: true,
+    autoOpenExitGate: true,
+    backgroundEntryNotify: true,
+    autoGateCooldownSeconds: 3,
   });
 
   withMockStorage((storage) => {
@@ -134,6 +146,11 @@ test('saveDispenserConfig normalizes values, persists to localStorage, and emits
         darkIdleMode: false,
         paperRollCapacity: 5,
         paperRollUsed: -12,
+        autoUseBridgePrinter: true,
+        autoPrintAndOpenEntry: true,
+        autoOpenExitGate: true,
+        backgroundEntryNotify: true,
+        autoGateCooldownSeconds: 3,
       });
 
       assert.deepEqual(saved, {
@@ -145,6 +162,11 @@ test('saveDispenserConfig normalizes values, persists to localStorage, and emits
         darkIdleMode: false,
         paperRollCapacity: 10,
         paperRollUsed: 0,
+        autoUseBridgePrinter: true,
+        autoPrintAndOpenEntry: true,
+        autoOpenExitGate: true,
+        backgroundEntryNotify: true,
+        autoGateCooldownSeconds: 3,
       });
 
       const persistedRaw = storage.getItem(DISPENSER_CONFIG_STORAGE_KEY);
@@ -211,5 +233,60 @@ test('lost ticket fine cache stores and safely parses integer fine amounts', () 
 
     storage.setItem(LOST_TICKET_FINE_CACHE_KEY, 'not-a-number');
     assert.equal(loadCachedLostTicketFine(), 0);
+  });
+});
+
+test('AUTO_GATE_BRIDGE mode, Mode 3 defaults, and autoGateCooldownSeconds clamping (1-15, default 3)', () => {
+  assert.equal(clampAutoGateCooldownSeconds(0), 1);
+  assert.equal(clampAutoGateCooldownSeconds(-10), 1);
+  assert.equal(clampAutoGateCooldownSeconds(1), 1);
+  assert.equal(clampAutoGateCooldownSeconds(7), 7);
+  assert.equal(clampAutoGateCooldownSeconds(15), 15);
+  assert.equal(clampAutoGateCooldownSeconds(99), 15);
+  assert.equal(clampAutoGateCooldownSeconds(Number.NaN), 3);
+
+  withMockStorage((storage) => {
+    storage.setItem(
+      DISPENSER_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        deviceMode: 'AUTO_GATE_BRIDGE',
+      })
+    );
+
+    const loaded = loadDispenserConfig();
+    assert.equal(loaded.deviceMode, 'AUTO_GATE_BRIDGE');
+    assert.equal(loaded.cooldownSeconds, 4);
+    assert.equal(loaded.autoUseBridgePrinter, true);
+    assert.equal(loaded.autoPrintAndOpenEntry, true);
+    assert.equal(loaded.autoOpenExitGate, true);
+    assert.equal(loaded.backgroundEntryNotify, true);
+    assert.equal(loaded.autoGateCooldownSeconds, 3);
+
+    const clamped = saveDispenserConfig({
+      ...loaded,
+      autoUseBridgePrinter: false,
+      autoOpenExitGate: false,
+      autoGateCooldownSeconds: 42,
+    });
+    assert.equal(clamped.autoUseBridgePrinter, false);
+    assert.equal(clamped.autoOpenExitGate, false);
+    assert.equal(clamped.autoGateCooldownSeconds, 15);
+  });
+});
+
+test('peekNextDailyTicketNumber does not consume or persist daily sequence counter', () => {
+  withMockStorage((storage) => {
+    setDevicePrefix('23');
+    const fixedDate = new Date('2027-01-02T10:00:00+07:00');
+
+    assert.equal(storage.getItem(DAILY_SEQ_STORAGE_KEY), null);
+    assert.equal(peekNextDailyTicketNumber(fixedDate), '230001');
+    assert.equal(peekNextDailyTicketNumber(fixedDate), '230001');
+    assert.equal(storage.getItem(DAILY_SEQ_STORAGE_KEY), null);
+
+    assert.equal(getNextDailyTicketNumber(fixedDate), '230001');
+    assert.equal(peekNextDailyTicketNumber(fixedDate), '230002');
+    assert.equal(peekNextDailyTicketNumber(fixedDate), '230002');
+    assert.equal(getNextDailyTicketNumber(fixedDate), '230002');
   });
 });

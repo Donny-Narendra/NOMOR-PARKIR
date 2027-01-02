@@ -12,6 +12,10 @@ export const MIN_COOLDOWN_SECONDS = 2;
 export const MAX_COOLDOWN_SECONDS = 10;
 export const DEFAULT_COOLDOWN_SECONDS = 4;
 
+export const MIN_AUTO_GATE_COOLDOWN_SECONDS = 1;
+export const MAX_AUTO_GATE_COOLDOWN_SECONDS = 15;
+export const DEFAULT_AUTO_GATE_COOLDOWN_SECONDS = 3;
+
 export const MIN_PAPER_ROLL_CAPACITY = 10;
 export const MAX_PAPER_ROLL_CAPACITY = 5000;
 export const DEFAULT_PAPER_ROLL_CAPACITY = 600;
@@ -27,6 +31,11 @@ export const DEFAULT_DISPENSER_CONFIG: DispenserDeviceConfig = {
   darkIdleMode: true,
   paperRollCapacity: DEFAULT_PAPER_ROLL_CAPACITY,
   paperRollUsed: 0,
+  autoUseBridgePrinter: true,
+  autoPrintAndOpenEntry: true,
+  autoOpenExitGate: true,
+  backgroundEntryNotify: true,
+  autoGateCooldownSeconds: DEFAULT_AUTO_GATE_COOLDOWN_SECONDS,
 };
 
 function getSafeLocalStorage(): Storage | null {
@@ -66,6 +75,16 @@ export function clampCooldownSeconds(value: number): number {
   return Math.min(MAX_COOLDOWN_SECONDS, Math.max(MIN_COOLDOWN_SECONDS, Math.round(value)));
 }
 
+export function clampAutoGateCooldownSeconds(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_AUTO_GATE_COOLDOWN_SECONDS;
+  }
+  return Math.min(
+    MAX_AUTO_GATE_COOLDOWN_SECONDS,
+    Math.max(MIN_AUTO_GATE_COOLDOWN_SECONDS, Math.round(value))
+  );
+}
+
 export function clampPaperRollCapacity(value: number): number {
   if (!Number.isFinite(value)) {
     return DEFAULT_PAPER_ROLL_CAPACITY;
@@ -84,7 +103,10 @@ function clampPaperRollUsed(value: number): number {
 }
 
 function normalizeDeviceMode(value: unknown): DeviceOperationalMode {
-  return value === 'DISPENSER' ? 'DISPENSER' : 'STAFF';
+  if (value === 'DISPENSER' || value === 'AUTO_GATE_BRIDGE') {
+    return value;
+  }
+  return 'STAFF';
 }
 
 function normalizeLaneMode(value: unknown): DispenserLaneMode {
@@ -129,6 +151,26 @@ export function normalizeDispenserConfig(
       typeof raw.paperRollUsed === 'number'
         ? clampPaperRollUsed(raw.paperRollUsed)
         : DEFAULT_DISPENSER_CONFIG.paperRollUsed,
+    autoUseBridgePrinter:
+      typeof raw.autoUseBridgePrinter === 'boolean'
+        ? raw.autoUseBridgePrinter
+        : DEFAULT_DISPENSER_CONFIG.autoUseBridgePrinter,
+    autoPrintAndOpenEntry:
+      typeof raw.autoPrintAndOpenEntry === 'boolean'
+        ? raw.autoPrintAndOpenEntry
+        : DEFAULT_DISPENSER_CONFIG.autoPrintAndOpenEntry,
+    autoOpenExitGate:
+      typeof raw.autoOpenExitGate === 'boolean'
+        ? raw.autoOpenExitGate
+        : DEFAULT_DISPENSER_CONFIG.autoOpenExitGate,
+    backgroundEntryNotify:
+      typeof raw.backgroundEntryNotify === 'boolean'
+        ? raw.backgroundEntryNotify
+        : DEFAULT_DISPENSER_CONFIG.backgroundEntryNotify,
+    autoGateCooldownSeconds:
+      typeof raw.autoGateCooldownSeconds === 'number'
+        ? clampAutoGateCooldownSeconds(raw.autoGateCooldownSeconds)
+        : DEFAULT_DISPENSER_CONFIG.autoGateCooldownSeconds,
   };
 }
 
