@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-31T18:58:00+07:00
+updated: 2027-01-02T19:45:30+07:00
 ---
 
 # Project State
@@ -45,3 +45,10 @@ None
 - Phase 15 terverifikasi **20/20 must-haves PASS** di `.gsd/phases/15/VERIFICATION.md` (termasuk uji empiris D1 lokal `wrangler` & Chrome CDP `1440px`/`768px`/`390px` + 61s idle 0 API polling).
 - Migrasi D1 lokal `0008_hybrid_dispenser_support.sql` telah diterapkan ke `nomor-parkir-db` (`--local`).
 - Phase 14 terverifikasi 25/25 must-haves di `.gsd/phases/14/VERIFICATION.md` (`npm run typecheck`, `npm run typecheck:functions`, `npm run build`, `npm run test:printer`, `tests/dispenserConfig.test.ts`, dan uji API D1 lokal PASS).
+
+## Last Session Summary
+Codebase mapping complete (`/map`).
+- 8 components identified
+- 10 unique production dependencies (12 across 3 manifests) & 14 unique dev dependencies analyzed
+- 8 technical debt items found
+- Artifacts written: `.gsd/ARCHITECTURE.md`, `.gsd/STACK.md`
