@@ -1,5 +1,5 @@
 ---
-updated: 2027-01-02T19:45:30+07:00
+updated: 2027-01-02T20:50:00+07:00
 ---
 
 # Project State
@@ -7,18 +7,18 @@ updated: 2027-01-02T19:45:30+07:00
 ## Current Position
 
 **Milestone:** v1.0
-**Phase:** 16 - Local Hardware Bridge & TCP 9100 Simulator (Dual Printer Mode: USB Thermal & LAN Thermal)
-**Status:** Verified (4/4 plans executed, 10/10 tasks committed, 20/20 must-haves verified)
-**Plan:** 16.1 – 16.4 completed (`.gsd/phases/16/16-1-SUMMARY.md` – `16-4-SUMMARY.md`, `.gsd/phases/16/VERIFICATION.md`)
+**Phase:** 17 - Integrasi Frontend ke Local Hardware Bridge & Mode Bisnis 3 (Gerbang Otomatis Terpadu 1 PC Loket)
+**Status:** Planned (5 plans across 4 waves — Phase 16 Verified 20/20 must-haves)
+**Plan:** 17.1 – 17.5 planned (`.gsd/phases/17/17-1-PLAN.md` – `17-5-PLAN.md`)
 
 ## Last Action
 
-Phase 16 selesai dieksekusi dalam 3 wave (`16-1` -> `16-2` & `16-3` paralel -> `16-4`) dan terverifikasi independen via `gsd-verifier` (**20/20 must-haves PASS** di `.gsd/phases/16/VERIFICATION.md`): isolasi penuh folder `hardware-bridge/` (0 perubahan pada `src/`, `functions/`, `migrations/`, & `package.json` root; `npm run typecheck`, `npm run typecheck:functions`, dan `npm run build` di root lulus), `npm install` & `npm test` di `hardware-bridge/` lulus 100% (ESC/POS QR 6 digit & Auto-Cutter + `rawEscPosBase64`, integrasi `lanTransport.js` -> `simulator.js`, fail-safe HTTP `502` tanpa `OPEN_ENTRY` saat simulator mati, `GET /api/status`, `GET /api/printers/usb`, `POST /api/config/printer`, serta CORS + `Access-Control-Allow-Private-Network: true`).
+Phase 17 (**Integrasi Frontend ke Local Hardware Bridge & Mode Bisnis 3 (Gerbang Otomatis Terpadu 1 PC Loket)**) ditambahkan ke `.gsd/ROADMAP.md` dan disusun menjadi 5 file rencana eksekusi GSD lintas 4 wave (`17-1` & `17-2` paralel -> `17-3` -> `17-4` -> `17-5`) berdasarkan inspeksi kode aktual (`src/lib/hardwareBridge.ts`, `src/lib/printer.ts`, `src/utils/dispenserConfig.ts`, `src/App.tsx`, `src/pages/PosWorkspacePage.tsx`, `functions/api/parking/entry.ts`, `hardware-bridge/src/`). Phase 16 tetap berstatus **Verified (20/20 must-haves PASS)**.
 
 ## Next Steps
 
-1. Uji meja langsung di PC loket Windows: jalankan `hardware-bridge/start-bridge.bat` (dan opsional `hardware-bridge/start-simulator.bat`), buka `http://127.0.0.1:3001`, pilih Printer Thermal USB Windows dari dropdown, lalu klik **Tes Cetak Karcis (QR 6 Digit)** & uji tombol arcade Arduino (`COM3`).
-2. Bila siap menyambungkan frontend `NOMOR-PARKIR` (Kiosk Dispenser / Pos Keluar) ke Local Hardware Bridge (`http://127.0.0.1:3001`), tambahkan fase integrasi berikutnya melalui `/add-phase`.
+1. Jalankan `/execute 17` untuk mengeksekusi Wave 1 (`17-1` & `17-2` paralel) -> Wave 2 (`17-3`) -> Wave 3 (`17-4`) -> Wave 4 (`17-5`).
+2. Setelah seluruh plan Phase 17 selesai, jalankan `/verify 17` untuk memverifikasi `npm run typecheck`, `npm run typecheck:functions`, `npm run build`, `npm run test:printer`, `hardware-bridge/ npm test`, serta uji end-to-end Mode 3 + skenario fail-safe HTTP `502`.
 
 ## Active Decisions
 
