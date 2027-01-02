@@ -85,8 +85,9 @@ export interface CloseShiftPayload {
 export type ParkingStatus = 'PARKED' | 'COMPLETED' | 'CANCELLED';
 export type PaymentMethod = 'CASH' | 'QRIS' | 'VIP';
 export type EntrySource = 'STAFF' | 'DISPENSER';
-export type DeviceOperationalMode = 'STAFF' | 'DISPENSER';
+export type DeviceOperationalMode = 'STAFF' | 'DISPENSER' | 'AUTO_GATE_BRIDGE';
 export type DispenserLaneMode = 'OPTION_A_GENERAL' | 'OPTION_B_LOCKED';
+export type TicketBarcodeMode = 'qr' | 'code128' | 'both';
 
 export interface DispenserDeviceConfig {
   deviceMode: DeviceOperationalMode;
@@ -97,6 +98,11 @@ export interface DispenserDeviceConfig {
   darkIdleMode: boolean;
   paperRollCapacity: number;
   paperRollUsed: number;
+  autoUseBridgePrinter: boolean;
+  autoPrintAndOpenEntry: boolean;
+  autoOpenExitGate: boolean;
+  backgroundEntryNotify: boolean;
+  autoGateCooldownSeconds: number;
 }
 
 export interface AppSettingsResponse {
@@ -153,6 +159,8 @@ export interface ParkingEntryPayload {
   plate_number?: string | null;
   vehicle_type_id?: number | null;
   device_prefix?: string;
+  ticket_number?: string;
+  entry_time?: string;
 }
 
 export interface ParkingExitPayload {
@@ -173,7 +181,12 @@ export interface ReprintParkingResponse {
   updated: boolean;
 }
 
-export type PrinterPrintMode = 'webusb' | 'bluetooth' | 'browser_kiosk' | 'RAWBT' | 'local_bridge';
+export type PrinterPrintMode =
+  | 'webusb'
+  | 'bluetooth'
+  | 'browser_kiosk'
+  | 'RAWBT'
+  | 'HARDWARE_BRIDGE';
 export type PrinterPaperWidth = '58mm' | '80mm';
 
 export interface ThermalPrinterConfig {
@@ -181,6 +194,8 @@ export interface ThermalPrinterConfig {
   paperWidth: PrinterPaperWidth;
   venueName: string;
   footerMessage: string;
+  bridgeUrl?: string;
+  barcodeMode?: TicketBarcodeMode;
 }
 
 export type SyncOperationType =
@@ -188,7 +203,8 @@ export type SyncOperationType =
   | 'PARKING_ENTRY'
   | 'PARKING_EXIT'
   | 'CANCEL'
-  | 'OFFLINE_CLAIM';
+  | 'OFFLINE_CLAIM'
+  | 'GATE_OVERRIDE';
 
 export interface ShiftOpenSyncPayload {
   client_shift_id: string;
@@ -269,7 +285,12 @@ export interface BulkCancelDispenserResponse {
   skipped_ids: string[];
 }
 
-export type ExceptionActionType = 'CANCELLED' | 'VIP' | 'LOST_TICKET' | 'DOWNGRADE';
+export type ExceptionActionType =
+  | 'CANCELLED'
+  | 'VIP'
+  | 'LOST_TICKET'
+  | 'DOWNGRADE'
+  | 'GATE_OVERRIDE';
 export type ExceptionReviewStatus = 'PENDING_REVIEW' | 'APPROVED' | 'FLAGGED';
 export type CancelReasonCategory =
   | 'Salah Input Plat'
@@ -283,6 +304,41 @@ export const CANCEL_REASON_OPTIONS: readonly CancelReasonCategory[] = [
   'Kendaraan Batal Masuk',
   'Lainnya',
 ];
+
+export type GateChannel = 'CH1' | 'CH2';
+export type GateOverrideReasonCategory =
+  | 'Kendaraan Darurat / Ambulans'
+  | 'Sensor / Tombol Arcade Macet'
+  | 'Karcis Tidak Keluar / Kertas Habis'
+  | 'Tamu VIP / Pengelola'
+  | 'Portal Gagal Terbuka Otomatis'
+  | 'Lainnya';
+
+export const GATE_OVERRIDE_REASON_OPTIONS: readonly GateOverrideReasonCategory[] = [
+  'Kendaraan Darurat / Ambulans',
+  'Sensor / Tombol Arcade Macet',
+  'Karcis Tidak Keluar / Kertas Habis',
+  'Tamu VIP / Pengelola',
+  'Portal Gagal Terbuka Otomatis',
+  'Lainnya',
+];
+
+export interface GateOverridePayload {
+  id?: string;
+  gate_channel: GateChannel;
+  reason_category: GateOverrideReasonCategory;
+  reason_notes?: string;
+  shift_id?: ShiftId | null;
+}
+
+export interface GateOverrideSyncPayload {
+  id: string;
+  gate_channel: GateChannel;
+  reason_category: GateOverrideReasonCategory;
+  reason_notes?: string;
+  shift_id?: ShiftId | null;
+  created_at: string;
+}
 
 export interface CancelParkingPayload {
   transaction_id: string;
@@ -329,6 +385,7 @@ export interface ExceptionAuditSummary {
   lost_ticket_amount?: number;
   downgrade_count?: number;
   downgrade_amount?: number;
+  gate_override_count?: number;
 }
 
 export interface ExceptionAuditListResponse {
@@ -378,6 +435,13 @@ export type SyncQueueItem =
       idempotencyKey: string;
       operation: 'OFFLINE_CLAIM';
       payload: OfflineClaimSyncPayload;
+      createdAt: string;
+    }
+  | {
+      localId?: number;
+      idempotencyKey: string;
+      operation: 'GATE_OVERRIDE';
+      payload: GateOverrideSyncPayload;
       createdAt: string;
     };
 
@@ -571,6 +635,20 @@ export interface HardwareBridgeStatus {
 export interface HardwareBridgeEntryEvent {
   type: 'ENTRY_PRESSED';
   timestamp: string;
+}
+
+export interface HardwareBridgePrintPayload {
+  ticketNumber?: string;
+  entryTime?: string;
+  siteName?: string;
+  footerMessage?: string;
+  barcodeMode?: TicketBarcodeMode;
+  lostTicketFine?: number;
+  vehicleName?: string;
+  rateText?: string;
+  isReprint?: boolean;
+  reprintTime?: string;
+  rawEscPosBase64?: string;
 }
 
 export interface NomorParkirDesktopApi {
