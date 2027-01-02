@@ -4,7 +4,7 @@
   "arduinoBaudRate": 115200,
   "autoDetectArduino": true,
   "reconnectIntervalMs": 3000,
-  "printerMode": "usb",
+  "printerMode": "simulator",
   "usbPrinterName": "58mm Series Printer",
   "lanPrinterHost": "127.0.0.1",
   "lanPrinterPort": 9100,
