@@ -1,5 +1,5 @@
 ---
-updated: 2027-01-02T20:50:00+07:00
+updated: 2027-01-02T21:15:00+07:00
 ---
 
 # Project State
@@ -8,17 +8,17 @@ updated: 2027-01-02T20:50:00+07:00
 
 **Milestone:** v1.0
 **Phase:** 17 - Integrasi Frontend ke Local Hardware Bridge & Mode Bisnis 3 (Gerbang Otomatis Terpadu 1 PC Loket)
-**Status:** Planned (5 plans across 4 waves — Phase 16 Verified 20/20 must-haves)
-**Plan:** 17.1 – 17.5 planned (`.gsd/phases/17/17-1-PLAN.md` – `17-5-PLAN.md`)
+**Status:** Complete (5/5 plans executed, 13/13 tasks committed; siap `/verify 17`)
+**Plan:** 17.1 – 17.5 completed (`.gsd/phases/17/17-1-SUMMARY.md` – `17-5-SUMMARY.md`)
 
 ## Last Action
 
-Phase 17 (**Integrasi Frontend ke Local Hardware Bridge & Mode Bisnis 3 (Gerbang Otomatis Terpadu 1 PC Loket)**) ditambahkan ke `.gsd/ROADMAP.md` dan disusun menjadi 5 file rencana eksekusi GSD lintas 4 wave (`17-1` & `17-2` paralel -> `17-3` -> `17-4` -> `17-5`) berdasarkan inspeksi kode aktual (`src/lib/hardwareBridge.ts`, `src/lib/printer.ts`, `src/utils/dispenserConfig.ts`, `src/App.tsx`, `src/pages/PosWorkspacePage.tsx`, `functions/api/parking/entry.ts`, `hardware-bridge/src/`). Phase 16 tetap berstatus **Verified (20/20 must-haves PASS)**.
+Phase 17 selesai dieksekusi penuh dalam 4 wave (`17-1` -> `17-2` -> `17-3` -> `17-4` -> `17-5`, seluruh 13 task atomic-committed) dan lolos seluruh verifikasi otomatis akhir: `npm run typecheck` (0 error), `npm run typecheck:functions` (0 error), `npm run build` (Vite + PWA SW sukses), `npm run test:printer` (20/20 PASS), dan `hardware-bridge/ npm test` (8/8 PASS). Migrasi D1 lokal `0009_add_manual_gate_override_audit.sql` telah diterapkan ke `nomor-parkir-db` (`--local`).
 
 ## Next Steps
 
-1. Jalankan `/execute 17` untuk mengeksekusi Wave 1 (`17-1` & `17-2` paralel) -> Wave 2 (`17-3`) -> Wave 3 (`17-4`) -> Wave 4 (`17-5`).
-2. Setelah seluruh plan Phase 17 selesai, jalankan `/verify 17` untuk memverifikasi `npm run typecheck`, `npm run typecheck:functions`, `npm run build`, `npm run test:printer`, `hardware-bridge/ npm test`, serta uji end-to-end Mode 3 + skenario fail-safe HTTP `502`.
+1. Jalankan `/verify 17` untuk verifikasi independen terhadap seluruh must-haves Phase 17.
+2. Lakukan uji meja langsung di PC loket Windows dengan Local Hardware Bridge (`http://127.0.0.1:3001`), Arduino (`COM3`), dan Printer Thermal USB (`58mm Series Printer`) untuk menguji Mode Bisnis 3 (`AUTO_GATE_BRIDGE`), cetak Barcode Code 128/QR, buka CH1/CH2 otomatis, dan skenario fail-safe HTTP `502`.
 
 ## Active Decisions
 
