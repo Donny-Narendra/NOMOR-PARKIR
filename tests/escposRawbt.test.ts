@@ -655,7 +655,7 @@ function withMockBrowserGlobals<T>(
     });
 }
 
-test('Desktop App auto-redirects legacy saved webusb config to local_bridge and normalizes on save', async () => {
+test('Desktop App auto-redirects legacy saved webusb config to HARDWARE_BRIDGE and normalizes on save', async () => {
   await withMockBrowserGlobals(
     {
       isDesktop: true,
@@ -672,7 +672,7 @@ test('Desktop App auto-redirects legacy saved webusb config to local_bridge and 
       assert.equal(hasSavedWebUsbModeOnDesktop(), true);
 
       const loaded = loadPrinterConfig();
-      assert.equal(loaded.mode, 'local_bridge');
+      assert.equal(loaded.mode, 'HARDWARE_BRIDGE');
       assert.equal(loaded.paperWidth, '80mm');
       assert.equal(loaded.venueName, 'PARKIR DESKTOP');
 
@@ -680,7 +680,7 @@ test('Desktop App auto-redirects legacy saved webusb config to local_bridge and 
       const persisted = JSON.parse(storageMap.get('nomor_parkir_printer_config') ?? '{}') as {
         mode?: string;
       };
-      assert.equal(persisted.mode, 'local_bridge');
+      assert.equal(persisted.mode, 'HARDWARE_BRIDGE');
       assert.equal(hasSavedWebUsbModeOnDesktop(), false);
     }
   );

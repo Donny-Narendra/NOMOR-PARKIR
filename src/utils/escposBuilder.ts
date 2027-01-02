@@ -1,4 +1,9 @@
-import type { EntrySource, PaymentMethod, PrinterPaperWidth } from '../types/domain';
+import type {
+  EntrySource,
+  PaymentMethod,
+  PrinterPaperWidth,
+  TicketBarcodeMode,
+} from '../types/domain';
 
 export type ReceiptType = 'ENTRY' | 'EXIT';
 
@@ -24,6 +29,7 @@ export interface EscPosBuilderOptions {
   paperWidth: PrinterPaperWidth;
   venueName: string;
   footerMessage: string;
+  barcodeMode?: TicketBarcodeMode;
 }
 
 export const ESC_POS_INIT = [0x1b, 0x40] as const;
@@ -41,6 +47,52 @@ export const ESC_POS_QR_MODEL_2 = [
 ] as const;
 export const ESC_POS_QR_EC_MEDIUM = [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31] as const;
 export const ESC_POS_QR_PRINT = [0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30] as const;
+export const ESC_POS_CODE128_HEIGHT = [0x1d, 0x68, 0x50] as const;
+export const ESC_POS_CODE128_WIDTH = [0x1d, 0x77, 0x02] as const;
+export const ESC_POS_CODE128_HRI_NONE = [0x1d, 0x48, 0x00] as const;
+
+/**
+ * Builds native ESC/POS GS k 73 Code 128 (Set B) command bytes.
+ */
+export function buildEscPosCode128Bytes(data: string): Uint8Array {
+  const normalizedData = sanitizeAscii(data) || '000000';
+  const encoded = new TextEncoder().encode(normalizedData);
+  const payloadBytes = encoded.length > 253 ? encoded.slice(0, 253) : encoded;
+  const commandHeader = [
+    0x1d,
+    0x6b,
+    0x49,
+    payloadBytes.length + 2,
+    0x7b,
+    0x42,
+  ] as const;
+
+  const totalLength =
+    ESC_POS_CODE128_HEIGHT.length +
+    ESC_POS_CODE128_WIDTH.length +
+    ESC_POS_CODE128_HRI_NONE.length +
+    commandHeader.length +
+    payloadBytes.length;
+
+  const result = new Uint8Array(totalLength);
+  let offset = 0;
+
+  result.set(ESC_POS_CODE128_HEIGHT, offset);
+  offset += ESC_POS_CODE128_HEIGHT.length;
+
+  result.set(ESC_POS_CODE128_WIDTH, offset);
+  offset += ESC_POS_CODE128_WIDTH.length;
+
+  result.set(ESC_POS_CODE128_HRI_NONE, offset);
+  offset += ESC_POS_CODE128_HRI_NONE.length;
+
+  result.set(commandHeader, offset);
+  offset += commandHeader.length;
+
+  result.set(payloadBytes, offset);
+
+  return result;
+}
 
 /**
  * Builds native ESC/POS GS ( k QR Code command bytes (Model 2, moduleSize 5 for 58mm or 6 for 80mm, EC Level M).
@@ -227,7 +279,16 @@ export function buildEscPosTicket(
   pushBytes(ESC_POS_NORMAL_SIZE);
   pushBytes(ESC_POS_BOLD_OFF);
   pushBytes(ESC_POS_ALIGN_CENTER);
-  chunks.push(buildEscPosQrCodeBytes(sanitizedTicketNumber, qrModuleSize));
+  const barcodeMode: TicketBarcodeMode = options.barcodeMode ?? 'qr';
+  if (barcodeMode === 'code128') {
+    chunks.push(buildEscPosCode128Bytes(sanitizedTicketNumber));
+  } else if (barcodeMode === 'both') {
+    chunks.push(buildEscPosQrCodeBytes(sanitizedTicketNumber, qrModuleSize));
+    pushLine('');
+    chunks.push(buildEscPosCode128Bytes(sanitizedTicketNumber));
+  } else {
+    chunks.push(buildEscPosQrCodeBytes(sanitizedTicketNumber, qrModuleSize));
+  }
   pushLine('');
   pushLine(doubleDivider);
 

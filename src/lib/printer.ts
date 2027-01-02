@@ -1,4 +1,9 @@
-import type { PaymentMethod, PrinterPrintMode, ThermalPrinterConfig } from '../types/domain';
+import type {
+  PaymentMethod,
+  PrinterPrintMode,
+  ThermalPrinterConfig,
+  TicketBarcodeMode,
+} from '../types/domain';
 import {
   buildEscPosTicketBytes,
   formatRupiahPlain,
@@ -6,21 +11,52 @@ import {
 } from './thermalEscPos';
 import type { EscPosTicketPayload } from '../utils/escposBuilder';
 import { buildQrCodeSvgString } from '../utils/qrCodeSvg';
-import { printViaRawBT } from '../utils/rawbtPrinter';
+import { printViaRawBT, uint8ArrayToBase64 } from '../utils/rawbtPrinter';
 import {
+  DEFAULT_BRIDGE_URL,
   fetchBridgeStatus,
+  getHardwareBridgeBaseUrl,
   isDesktopApp,
-  printRawEscPosViaBridge,
-} from './hardwareBridge';
+  printTicketOnly,
+  setHardwareBridgeBaseUrl,
+} from '../services/hardwareBridgeClient';
 
 const STORAGE_KEY = 'nomor_parkir_printer_config';
+export const PRINTER_CONFIG_CHANGED_EVENT = 'nomor-parkir:printer-config-changed';
 
 export const DEFAULT_PRINTER_CONFIG: ThermalPrinterConfig = {
   mode: 'webusb',
   paperWidth: '58mm',
   venueName: 'WISATA ALAM TELAGA BIRU',
   footerMessage: 'Terima kasih atas kunjungan Anda. Simpan karcis ini.',
+  bridgeUrl: DEFAULT_BRIDGE_URL,
+  barcodeMode: 'qr',
 };
+
+function normalizeBarcodeMode(value: unknown): TicketBarcodeMode {
+  if (value === 'code128' || value === 'both') {
+    return value;
+  }
+  return 'qr';
+}
+
+function dispatchPrinterConfigChanged(config: ThermalPrinterConfig): void {
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.dispatchEvent === 'function' &&
+      typeof CustomEvent === 'function'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent<ThermalPrinterConfig>(PRINTER_CONFIG_CHANGED_EVENT, {
+          detail: config,
+        })
+      );
+    }
+  } catch {
+    // Ignore event dispatch errors on non-DOM runtimes
+  }
+}
 
 // --- WebUSB Minimal Strict Interfaces ---
 interface UsbEndpointLike {
@@ -182,13 +218,16 @@ export function hasSavedWebUsbModeOnDesktop(): boolean {
 
 export function loadPrinterConfig(): ThermalPrinterConfig {
   const desktop = isDesktopApp();
-  const defaultMode: PrinterPrintMode = desktop ? 'local_bridge' : 'webusb';
+  const defaultMode: PrinterPrintMode = desktop ? 'HARDWARE_BRIDGE' : 'webusb';
+  const fallbackBridgeUrl = getHardwareBridgeBaseUrl();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return {
         ...DEFAULT_PRINTER_CONFIG,
         mode: defaultMode,
+        bridgeUrl: fallbackBridgeUrl,
+        barcodeMode: 'qr',
       };
     }
     const parsed = JSON.parse(raw) as {
@@ -196,20 +235,29 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
       paperWidth?: string;
       venueName?: string;
       footerMessage?: string;
+      bridgeUrl?: string;
+      barcodeMode?: unknown;
     };
 
     let resolvedMode: PrinterPrintMode = defaultMode;
     if (parsed.mode === 'webusb') {
-      resolvedMode = desktop ? 'local_bridge' : 'webusb';
+      resolvedMode = desktop ? 'HARDWARE_BRIDGE' : 'webusb';
     } else if (parsed.mode === 'bluetooth') {
       resolvedMode = 'bluetooth';
     } else if (parsed.mode === 'browser_kiosk') {
       resolvedMode = 'browser_kiosk';
     } else if (parsed.mode === 'RAWBT' || parsed.mode === 'rawbt') {
       resolvedMode = 'RAWBT';
-    } else if (parsed.mode === 'local_bridge') {
-      resolvedMode = 'local_bridge';
+    } else if (parsed.mode === 'HARDWARE_BRIDGE' || parsed.mode === 'local_bridge') {
+      resolvedMode = 'HARDWARE_BRIDGE';
     }
+
+    const resolvedBridgeUrl =
+      desktop
+        ? fallbackBridgeUrl
+        : typeof parsed.bridgeUrl === 'string' && parsed.bridgeUrl.trim().length > 0
+          ? parsed.bridgeUrl.trim().replace(/\/+$/, '')
+          : fallbackBridgeUrl;
 
     return {
       mode: resolvedMode,
@@ -222,19 +270,36 @@ export function loadPrinterConfig(): ThermalPrinterConfig {
         typeof parsed.footerMessage === 'string' && parsed.footerMessage.trim().length > 0
           ? parsed.footerMessage
           : DEFAULT_PRINTER_CONFIG.footerMessage,
+      bridgeUrl: resolvedBridgeUrl,
+      barcodeMode: normalizeBarcodeMode(parsed.barcodeMode),
     };
   } catch {
     return {
       ...DEFAULT_PRINTER_CONFIG,
       mode: defaultMode,
+      bridgeUrl: fallbackBridgeUrl,
+      barcodeMode: 'qr',
     };
   }
 }
 
 export function savePrinterConfig(config: ThermalPrinterConfig): void {
-  const effectiveConfig: ThermalPrinterConfig =
-    isDesktopApp() && config.mode === 'webusb' ? { ...config, mode: 'local_bridge' } : config;
+  const desktop = isDesktopApp();
+  const resolvedBridgeUrl = desktop
+    ? getHardwareBridgeBaseUrl()
+    : typeof config.bridgeUrl === 'string' && config.bridgeUrl.trim().length > 0
+      ? setHardwareBridgeBaseUrl(config.bridgeUrl)
+      : getHardwareBridgeBaseUrl();
+
+  const effectiveConfig: ThermalPrinterConfig = {
+    ...config,
+    mode: desktop && config.mode === 'webusb' ? 'HARDWARE_BRIDGE' : config.mode,
+    bridgeUrl: resolvedBridgeUrl,
+    barcodeMode: normalizeBarcodeMode(config.barcodeMode),
+  };
+
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(effectiveConfig));
+  dispatchPrinterConfigChanged(effectiveConfig);
 }
 
 function escapeHtml(text: string): string {
@@ -415,7 +480,7 @@ export async function connectPrinterDevice(
   mode: PrinterPrintMode
 ): Promise<{ ok: boolean; label?: string; message: string }> {
   const redirectedFromWebUsb = mode === 'webusb' && isDesktopApp();
-  const effectiveMode: PrinterPrintMode = redirectedFromWebUsb ? 'local_bridge' : mode;
+  const effectiveMode: PrinterPrintMode = redirectedFromWebUsb ? 'HARDWARE_BRIDGE' : mode;
 
   if (effectiveMode === 'webusb') {
     return connectWebUsbPrinter();
@@ -423,7 +488,7 @@ export async function connectPrinterDevice(
   if (effectiveMode === 'bluetooth') {
     return connectBluetoothPrinter();
   }
-  if (effectiveMode === 'local_bridge') {
+  if (effectiveMode === 'HARDWARE_BRIDGE') {
     const status = await fetchBridgeStatus();
     if (!status) {
       return {
@@ -773,15 +838,21 @@ export async function printParkingTicket(
   config: ThermalPrinterConfig = loadPrinterConfig()
 ): Promise<{ ok: boolean; message: string }> {
   const effectiveMode: PrinterPrintMode =
-    config.mode === 'webusb' && isDesktopApp() ? 'local_bridge' : config.mode;
+    config.mode === 'webusb' && isDesktopApp() ? 'HARDWARE_BRIDGE' : config.mode;
 
-  if (effectiveMode === 'local_bridge') {
+  if (effectiveMode === 'HARDWARE_BRIDGE') {
     const bytes = buildEscPosTicketBytes(ticket, config);
-    const res = await printRawEscPosViaBridge(bytes, {
-      ticket_number: ticket.ticketNumber,
-      site_name: config.venueName,
-      vehicle_name: ticket.vehicleName ?? undefined,
-      lost_ticket_fine: ticket.lostTicketFine,
+    const res = await printTicketOnly({
+      ticketNumber: ticket.ticketNumber,
+      entryTime: ticket.entryTimeFormatted,
+      siteName: config.venueName,
+      footerMessage: config.footerMessage,
+      barcodeMode: normalizeBarcodeMode(config.barcodeMode),
+      vehicleName: ticket.vehicleName ?? undefined,
+      lostTicketFine: ticket.lostTicketFine,
+      isReprint: ticket.isReprint,
+      reprintTime: ticket.reprintTime,
+      rawEscPosBase64: uint8ArrayToBase64(bytes),
     });
     return { ok: res.ok, message: res.message };
   }
