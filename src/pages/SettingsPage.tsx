@@ -74,6 +74,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           userRole={userRole}
           onConfigSaved={onDispenserConfigChanged}
           onOpenDispenserKiosk={onOpenDispenserKiosk}
+          onOpenPrinterTab={() => setActiveTab('printer')}
         />
       )}
 

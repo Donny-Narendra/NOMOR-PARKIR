@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   Clock,
@@ -9,7 +9,23 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import type { ShiftRecord, UserPublic } from '../../types/domain';
+import {
+  loadPrinterConfig,
+  PRINTER_CONFIG_CHANGED_EVENT,
+} from '../../lib/printer';
+import {
+  ensureBridgeConnected,
+  shouldAutoConnectBridge,
+  subscribeBridgeStatus,
+  type BridgeConnectionState,
+} from '../../services/hardwareBridgeClient';
+import type {
+  HardwareBridgeStatus,
+  PrinterPrintMode,
+  ShiftRecord,
+  UserPublic,
+} from '../../types/domain';
+import { DISPENSER_CONFIG_CHANGED_EVENT } from '../../utils/dispenserConfig';
 import { NetworkStatusBadge, type NetworkStatus } from '../NetworkStatusBadge';
 
 export type NavSection = 'pos' | 'shifts' | 'reports' | 'settings';
@@ -26,6 +42,7 @@ interface AppShellProps {
   syncError?: string | null;
   onManualSync: () => void;
   onSelectNav: (section: NavSection) => void;
+  onOpenHardwareSettings?: () => void;
   onLogout: () => Promise<void>;
   children: React.ReactNode;
 }
@@ -89,6 +106,30 @@ function getRoleLabel(role: UserPublic['role']): string {
   }
 }
 
+function getInactivePrinterModeLabel(mode: PrinterPrintMode): string {
+  switch (mode) {
+    case 'webusb':
+      return 'WebUSB';
+    case 'bluetooth':
+      return 'Bluetooth BLE';
+    case 'RAWBT':
+      return 'RawBT Android';
+    case 'browser_kiosk':
+      return 'Browser Print';
+    case 'HARDWARE_BRIDGE':
+      return 'Hardware Bridge';
+  }
+}
+
+function getPrinterTransportLabel(status: HardwareBridgeStatus | null): string {
+  const rawMode = status?.printer?.mode?.trim().toLowerCase() ?? '';
+  if (rawMode === 'usb') return 'USB';
+  if (rawMode === 'lan') return 'LAN';
+  if (rawMode === 'simulator' || rawMode === 'sim') return 'SIM';
+  if (rawMode.length > 0) return rawMode.toUpperCase();
+  return 'SIM';
+}
+
 export const AppShell: React.FC<AppShellProps> = ({
   user,
   activeNav,
@@ -101,12 +142,87 @@ export const AppShell: React.FC<AppShellProps> = ({
   syncError = null,
   onManualSync,
   onSelectNav,
+  onOpenHardwareSettings,
   onLogout,
   children,
 }) => {
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState<boolean>(false);
   const [isTabletDrawerOpen, setIsTabletDrawerOpen] = useState<boolean>(false);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  const [printerMode, setPrinterMode] = useState<PrinterPrintMode>(() => loadPrinterConfig().mode);
+  const [isBridgeModeActive, setIsBridgeModeActive] = useState<boolean>(() =>
+    shouldAutoConnectBridge()
+  );
+  const [bridgeWsState, setBridgeWsState] = useState<BridgeConnectionState>('disconnected');
+  const [bridgeStatus, setBridgeStatus] = useState<HardwareBridgeStatus | null>(null);
+
+  useEffect(() => {
+    const syncHardwareMode = (): void => {
+      setPrinterMode(loadPrinterConfig().mode);
+      setIsBridgeModeActive(shouldAutoConnectBridge());
+    };
+
+    syncHardwareMode();
+    window.addEventListener(PRINTER_CONFIG_CHANGED_EVENT, syncHardwareMode);
+    window.addEventListener(DISPENSER_CONFIG_CHANGED_EVENT, syncHardwareMode);
+
+    return () => {
+      window.removeEventListener(PRINTER_CONFIG_CHANGED_EVENT, syncHardwareMode);
+      window.removeEventListener(DISPENSER_CONFIG_CHANGED_EVENT, syncHardwareMode);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isBridgeModeActive) {
+      return;
+    }
+
+    const unsubscribe = subscribeBridgeStatus((nextState, nextStatus) => {
+      setBridgeWsState(nextState);
+      setBridgeStatus(nextStatus);
+    });
+    ensureBridgeConnected();
+
+    return () => {
+      unsubscribe();
+    };
+  }, [isBridgeModeActive]);
+
+  const wsConnected = bridgeWsState === 'connected';
+  const arduinoConnected = Boolean(bridgeStatus?.arduino?.connected);
+  const printerModeLabel = getPrinterTransportLabel(bridgeStatus);
+
+  const bridgeFullLabel = wsConnected
+    ? arduinoConnected
+      ? `Bridge Siap • [${printerModeLabel}] • Arduino OK`
+      : 'Bridge Terhubung • Arduino Terputus'
+    : 'Hardware Bridge Terputus';
+
+  const bridgeShortLabel = wsConnected
+    ? arduinoConnected
+      ? 'Bridge OK'
+      : 'Arduino Putus'
+    : 'Bridge Putus';
+
+  const bridgeBadgeClasses = wsConnected
+    ? arduinoConnected
+      ? 'bg-[#DCFCE7] text-[#14532D] border-[#16A34A]/40 hover:bg-[#BBF7D0]'
+      : 'bg-[#FEF3C7] text-[#78350F] border-[#D97706]/40 hover:bg-[#FDE68A]'
+    : 'bg-[#FEF2F2] text-[#991B1B] border-[#DC2626]/40 hover:bg-[#FEE2E2]';
+
+  const bridgeDotClass = wsConnected
+    ? arduinoConnected
+      ? 'bg-[#16A34A]'
+      : 'bg-[#D97706]'
+    : 'bg-[#DC2626]';
+
+  const handleBridgeBadgeClick = (): void => {
+    if (onOpenHardwareSettings) {
+      onOpenHardwareSettings();
+    } else {
+      onSelectNav('settings');
+    }
+  };
 
   const visibleItems = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
 
@@ -322,10 +438,25 @@ export const AppShell: React.FC<AppShellProps> = ({
               onManualSync={onManualSync}
             />
 
-            <div className="hidden lg:inline-flex items-center gap-2 min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#F8FAFC] text-[#0F172A] border border-[#E2E8F0] whitespace-nowrap">
-              <Printer className="w-4 h-4 text-[#2563EB]" />
-              <span>Printer USB Siap</span>
-            </div>
+            {isBridgeModeActive ? (
+              <button
+                type="button"
+                onClick={handleBridgeBadgeClick}
+                title={`${bridgeFullLabel} — klik untuk buka Pengaturan`}
+                aria-label={`${bridgeFullLabel} — klik untuk buka Pengaturan`}
+                className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[44px] px-2 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors shrink-0 ${bridgeBadgeClasses}`}
+              >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${bridgeDotClass}`} />
+                <Printer className="w-3.5 h-3.5 sm:hidden shrink-0" />
+                <span className="hidden sm:inline lg:hidden">{bridgeShortLabel}</span>
+                <span className="hidden lg:inline">{bridgeFullLabel}</span>
+              </button>
+            ) : (
+              <div className="hidden lg:inline-flex items-center gap-2 min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#F8FAFC] text-[#0F172A] border border-[#E2E8F0] whitespace-nowrap">
+                <Printer className="w-4 h-4 text-[#2563EB]" />
+                <span>{getInactivePrinterModeLabel(printerMode)}</span>
+              </div>
+            )}
 
             <div className="flex items-center gap-2 pl-2 border-l border-[#E2E8F0]">
               <div className="hidden sm:flex w-9 h-9 rounded-full bg-[#2563EB] text-white items-center justify-center font-headline font-bold text-xs shrink-0">
