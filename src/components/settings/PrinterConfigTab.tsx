@@ -3,13 +3,19 @@ import {
   AlertTriangle,
   Bluetooth,
   CheckCircle2,
+  Cpu,
   Link2,
   Monitor,
   Printer,
+  QrCode,
+  RefreshCw,
   Save,
+  ScanBarcode,
   Smartphone,
   Unplug,
   Usb,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   connectPrinterDevice,
@@ -21,7 +27,19 @@ import {
   savePrinterConfig,
   type ConnectedPrinterStatus,
 } from '../../lib/printer';
-import { isDesktopApp } from '../../lib/hardwareBridge';
+import {
+  DEFAULT_BRIDGE_URL,
+  disconnectBridge,
+  ensureBridgeConnected,
+  fetchBridgeStatus,
+  getHardwareBridgeBaseUrl,
+  isDesktopApp,
+  setHardwareBridgeBaseUrl,
+  shouldAutoConnectBridge,
+  subscribeBridgeStatus,
+  testBridgePrint,
+  type BridgeConnectionState,
+} from '../../services/hardwareBridgeClient';
 import { formatRupiahPlain, type PrintableTicketData } from '../../lib/thermalEscPos';
 import {
   getOrCreateDevicePrefix,
@@ -30,7 +48,13 @@ import {
 } from '../../utils/devicePrefix';
 import { isAndroidDevice } from '../../utils/rawbtPrinter';
 import { buildQrCodeSvgString } from '../../utils/qrCodeSvg';
-import type { PrinterPaperWidth, PrinterPrintMode, ThermalPrinterConfig } from '../../types/domain';
+import type {
+  HardwareBridgeStatus,
+  PrinterPaperWidth,
+  PrinterPrintMode,
+  ThermalPrinterConfig,
+  TicketBarcodeMode,
+} from '../../types/domain';
 
 const SAMPLE_TICKET_BASE: Omit<PrintableTicketData, 'ticketNumber'> = {
   plateNumber: 'B 1234 XYZ',
@@ -39,10 +63,90 @@ const SAMPLE_TICKET_BASE: Omit<PrintableTicketData, 'ticketNumber'> = {
   amount: 5000,
 };
 
+const BARCODE_MODE_OPTIONS: readonly {
+  value: TicketBarcodeMode;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: 'qr',
+    label: 'QR Code',
+    description: 'Scanner 2D / Kamera HP',
+  },
+  {
+    value: 'code128',
+    label: 'Barcode Garis Code 128',
+    description: 'Scanner Laser 1D',
+  },
+  {
+    value: 'both',
+    label: 'Keduanya',
+    description: 'QR + Barcode 1D',
+  },
+];
+
+interface BarcodeBarRect {
+  x: number;
+  width: number;
+}
+
+const DIGIT_BAR_PATTERNS: Record<string, readonly number[]> = {
+  '0': [2, 1, 2, 2, 2, 2],
+  '1': [2, 2, 2, 1, 2, 2],
+  '2': [2, 2, 2, 2, 2, 1],
+  '3': [1, 2, 1, 2, 2, 3],
+  '4': [1, 2, 1, 3, 2, 2],
+  '5': [1, 3, 1, 2, 2, 2],
+  '6': [1, 2, 2, 2, 1, 3],
+  '7': [1, 2, 2, 3, 1, 2],
+  '8': [1, 3, 2, 2, 1, 2],
+  '9': [2, 2, 1, 2, 1, 3],
+};
+
+function buildCode128PreviewBars(code: string): { bars: BarcodeBarRect[]; totalWidth: number } {
+  const digits = code.replace(/\D/g, '').padStart(6, '0').slice(-6);
+  const startPattern: readonly number[] = [2, 1, 1, 2, 3, 2];
+  const stopPattern: readonly number[] = [2, 3, 3, 1, 1, 1, 2];
+  const widths: number[] = [...startPattern];
+  for (const ch of digits) {
+    const pattern = DIGIT_BAR_PATTERNS[ch] ?? DIGIT_BAR_PATTERNS['0'] ?? [2, 1, 2, 2, 2, 2];
+    widths.push(...pattern);
+  }
+  widths.push(...stopPattern);
+
+  const bars: BarcodeBarRect[] = [];
+  let cursor = 6;
+  for (let i = 0; i < widths.length; i += 1) {
+    const w = widths[i] ?? 1;
+    if (i % 2 === 0) {
+      bars.push({ x: cursor, width: w });
+    }
+    cursor += w;
+  }
+  return { bars, totalWidth: cursor + 6 };
+}
+
+function formatBridgePrinterSummary(status: HardwareBridgeStatus | null): string {
+  const printer = status?.printer;
+  if (!printer) {
+    return 'Belum terdeteksi';
+  }
+  const modeLabel = printer.mode.toUpperCase();
+  const target =
+    printer.mode.toLowerCase() === 'usb'
+      ? printer.usbPrinterName || printer.target
+      : printer.target || printer.usbPrinterName;
+  return target ? `${modeLabel} — ${target}` : modeLabel;
+}
+
 export const PrinterConfigTab: React.FC = () => {
   const isDesktop = isDesktopApp();
   const [wasWebUsbAutoRedirected] = useState<boolean>(() => hasSavedWebUsbModeOnDesktop());
   const [config, setConfig] = useState<ThermalPrinterConfig>(() => loadPrinterConfig());
+  const [bridgeUrlInput, setBridgeUrlInput] = useState<string>(
+    () => loadPrinterConfig().bridgeUrl || getHardwareBridgeBaseUrl() || DEFAULT_BRIDGE_URL
+  );
+  const [bridgeUrlError, setBridgeUrlError] = useState<string | null>(null);
   const [devicePrefixInput, setDevicePrefixInput] = useState<string>(() =>
     getOrCreateDevicePrefix()
   );
@@ -50,9 +154,16 @@ export const PrinterConfigTab: React.FC = () => {
   const [connStatus, setConnStatus] = useState<ConnectedPrinterStatus>(() =>
     getConnectedPrinterStatus()
   );
+  const [bridgeWsState, setBridgeWsState] = useState<BridgeConnectionState>('disconnected');
+  const [bridgeStatus, setBridgeStatus] = useState<HardwareBridgeStatus | null>(null);
+  const [isRefreshingBridge, setIsRefreshingBridge] = useState<boolean>(false);
+  const [isTestingBridge, setIsTestingBridge] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
+
+  const isHardwareBridgeMode = config.mode === 'HARDWARE_BRIDGE';
+  const activeBarcodeMode: TicketBarcodeMode = config.barcodeMode ?? 'qr';
 
   useEffect(() => {
     if (wasWebUsbAutoRedirected) {
@@ -60,6 +171,25 @@ export const PrinterConfigTab: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wasWebUsbAutoRedirected]);
+
+  useEffect(() => {
+    if (!isHardwareBridgeMode) {
+      return;
+    }
+
+    const unsubscribe = subscribeBridgeStatus((nextState, nextStatus) => {
+      setBridgeWsState(nextState);
+      setBridgeStatus(nextStatus);
+    });
+    ensureBridgeConnected();
+
+    return () => {
+      unsubscribe();
+      if (!shouldAutoConnectBridge()) {
+        disconnectBridge();
+      }
+    };
+  }, [isHardwareBridgeMode]);
 
   const activePreviewPrefix = isValidDevicePrefix(devicePrefixInput)
     ? devicePrefixInput.trim()
@@ -76,31 +206,113 @@ export const PrinterConfigTab: React.FC = () => {
       ),
     [sampleTicket.ticketNumber, config.paperWidth]
   );
+  const previewCode128 = useMemo(
+    () => buildCode128PreviewBars(sampleTicket.ticketNumber),
+    [sampleTicket.ticketNumber]
+  );
 
   const refreshStatus = (): void => {
     setConnStatus(getConnectedPrinterStatus());
   };
 
-  const validateAndPersistSettings = (): boolean => {
+  const handleRefreshBridgeStatus = async (): Promise<void> => {
+    setIsRefreshingBridge(true);
+    try {
+      const fresh = await fetchBridgeStatus();
+      if (fresh) {
+        setBridgeStatus(fresh);
+        setFeedback({
+          ok: true,
+          text: `Status Bridge diperbarui (${formatBridgePrinterSummary(fresh)}).`,
+        });
+      } else {
+        setFeedback({
+          ok: false,
+          text: 'Local Hardware Bridge belum merespons. Pastikan layanan Bridge sedang berjalan.',
+        });
+      }
+    } finally {
+      setIsRefreshingBridge(false);
+    }
+  };
+
+  const resolveValidBridgeUrl = (): string | null => {
+    if (isDesktop) {
+      setBridgeUrlError(null);
+      return getHardwareBridgeBaseUrl();
+    }
+    const candidate = (bridgeUrlInput.trim() || DEFAULT_BRIDGE_URL).replace(/\/+$/, '');
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Protokol tidak valid');
+      }
+      setBridgeUrlError(null);
+      return candidate;
+    } catch {
+      const msg =
+        'URL Local Hardware Bridge harus berupa URL http:// atau https:// yang valid (contoh: http://127.0.0.1:3001).';
+      setBridgeUrlError(msg);
+      setFeedback({ ok: false, text: msg });
+      return null;
+    }
+  };
+
+  const validateAndPersistSettings = (): ThermalPrinterConfig | null => {
     const trimmed = devicePrefixInput.trim();
     if (!isValidDevicePrefix(trimmed)) {
       const msg =
         'Kode prefix harus 2 digit angka 1–9 tanpa angka 0 (contoh: 11 untuk Pos 1, 12 untuk Pos 2).';
       setPrefixError(msg);
       setFeedback({ ok: false, text: msg });
-      return false;
+      return null;
     }
+
+    let nextBridgeUrl = config.bridgeUrl || getHardwareBridgeBaseUrl() || DEFAULT_BRIDGE_URL;
+    if (config.mode === 'HARDWARE_BRIDGE' || bridgeUrlInput.trim().length > 0) {
+      const validated = resolveValidBridgeUrl();
+      if (!validated) {
+        return null;
+      }
+      nextBridgeUrl = validated;
+      if (!isDesktop) {
+        try {
+          setHardwareBridgeBaseUrl(validated);
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'URL Local Hardware Bridge tidak valid.';
+          setBridgeUrlError(msg);
+          setFeedback({ ok: false, text: msg });
+          return null;
+        }
+      }
+    }
+
+    const nextConfig: ThermalPrinterConfig = {
+      ...config,
+      bridgeUrl: nextBridgeUrl,
+      barcodeMode: activeBarcodeMode,
+    };
+
     const savedPrefix = setDevicePrefix(trimmed);
     setDevicePrefixInput(savedPrefix);
     setPrefixError(null);
-    savePrinterConfig(config);
-    return true;
+    setBridgeUrlInput(nextBridgeUrl);
+    setConfig(nextConfig);
+    savePrinterConfig(nextConfig);
+    return nextConfig;
   };
 
   const handleSave = (e: React.FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
-    if (!validateAndPersistSettings()) {
+    const saved = validateAndPersistSettings();
+    if (!saved) {
       return;
+    }
+    if (saved.mode === 'HARDWARE_BRIDGE') {
+      ensureBridgeConnected();
     }
     setFeedback({
       ok: true,
@@ -128,13 +340,14 @@ export const PrinterConfigTab: React.FC = () => {
   };
 
   const handleTestPrint = async (): Promise<void> => {
-    if (!validateAndPersistSettings()) {
+    const saved = validateAndPersistSettings();
+    if (!saved) {
       return;
     }
     setIsPrinting(true);
     setFeedback(null);
     try {
-      const result = await printParkingTicket(sampleTicket, config);
+      const result = await printParkingTicket(sampleTicket, saved);
       refreshStatus();
       setFeedback({ ok: result.ok, text: result.message });
     } finally {
@@ -142,15 +355,41 @@ export const PrinterConfigTab: React.FC = () => {
     }
   };
 
+  const handleTestBridgePrint = async (): Promise<void> => {
+    const saved = validateAndPersistSettings();
+    if (!saved) {
+      return;
+    }
+    setIsTestingBridge(true);
+    setFeedback(null);
+    try {
+      ensureBridgeConnected();
+      const result = await testBridgePrint({
+        siteName: saved.venueName,
+        footerMessage: saved.footerMessage,
+        barcodeMode: saved.barcodeMode ?? 'qr',
+        ticketNumber: sampleTicket.ticketNumber,
+      });
+      const fresh = await fetchBridgeStatus();
+      if (fresh) {
+        setBridgeStatus(fresh);
+      }
+      setFeedback({ ok: result.ok, text: result.message });
+    } finally {
+      setIsTestingBridge(false);
+    }
+  };
+
   const setMode = (mode: PrinterPrintMode): void => {
     if (isDesktop && mode === 'webusb') {
-      setConfig((prev) => ({ ...prev, mode: 'local_bridge' }));
+      setConfig((prev) => ({ ...prev, mode: 'HARDWARE_BRIDGE' }));
       setFeedback({
         ok: false,
-        text: 'Mode USB Direct (WebUSB) tidak tersedia di NOMOR-PARKIR Desktop. Gunakan Local Hardware Bridge (127.0.0.1:3001) dan pilih printer USB di ikon System Tray → Pengaturan Lokal & PIN.',
+        text: 'Mode USB Direct (WebUSB) tidak tersedia di NOMOR-PARKIR Desktop. Gunakan Local Hardware Bridge (http://127.0.0.1:3001).',
       });
       return;
     }
+    setBridgeUrlError(null);
     setConfig((prev) => ({ ...prev, mode }));
   };
 
@@ -158,17 +397,20 @@ export const PrinterConfigTab: React.FC = () => {
     setConfig((prev) => ({ ...prev, paperWidth }));
   };
 
+  const setBarcodeMode = (barcodeMode: TicketBarcodeMode): void => {
+    setConfig((prev) => ({ ...prev, barcodeMode }));
+  };
+
   const isDirectMode = config.mode === 'webusb' || config.mode === 'bluetooth';
   const isRawBtMode = config.mode === 'RAWBT';
-  const isLocalBridgeMode = config.mode === 'local_bridge';
   const isAndroid = isAndroidDevice();
   const activeDeviceLabel =
     config.mode === 'webusb'
       ? connStatus.usbLabel
       : config.mode === 'bluetooth'
         ? connStatus.bluetoothLabel
-        : config.mode === 'local_bridge'
-          ? 'Local Hardware Bridge (127.0.0.1:3001)'
+        : isHardwareBridgeMode
+          ? `Local Hardware Bridge (${bridgeUrlInput.trim() || DEFAULT_BRIDGE_URL})`
           : 'Driver OS / Browser Print';
   const isDeviceConnected =
     config.mode === 'webusb'
@@ -177,15 +419,32 @@ export const PrinterConfigTab: React.FC = () => {
         ? connStatus.bluetoothConnected
         : true;
 
+  const wsLabel =
+    bridgeWsState === 'connected'
+      ? 'Terhubung'
+      : bridgeWsState === 'connecting'
+        ? 'Menghubungkan...'
+        : 'Terputus';
+  const arduinoConnected = Boolean(bridgeStatus?.arduino?.connected);
+  const arduinoPortLabel = bridgeStatus?.arduino?.activePort
+    ? `Terhubung (${bridgeStatus.arduino.activePort})`
+    : arduinoConnected
+      ? 'Terhubung'
+      : 'Terputus';
+  const bridgePrinterLabel = formatBridgePrinterSummary(bridgeStatus);
+
+  const showQrPreview = activeBarcodeMode === 'qr' || activeBarcodeMode === 'both';
+  const showCode128Preview = activeBarcodeMode === 'code128' || activeBarcodeMode === 'both';
+
   return (
     <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg overflow-hidden">
-      <div className="px-6 py-5 border-b border-[#E2E8F0]">
+      <div className="px-4 sm:px-6 py-5 border-b border-[#E2E8F0]">
         <h2 className="font-headline text-lg font-bold text-[#0F172A]">
           Konfigurasi Printer Thermal
         </h2>
         <p className="text-sm text-[#475569] mt-0.5">
-          Pilih koneksi USB Direct (Desktop), Bluetooth Mini Printer (Desktop &amp; Android), atau
-          Browser Print.
+          Pilih koneksi USB Direct (Desktop), Bluetooth Mini Printer, Browser Print, RawBT Android,
+          atau Local Hardware Bridge (PC Loket).
         </p>
       </div>
 
@@ -202,8 +461,8 @@ export const PrinterConfigTab: React.FC = () => {
                 Mode <strong>USB Direct (WebUSB)</strong> tidak didukung di{' '}
                 <strong>NOMOR-PARKIR Desktop</strong> karena aplikasi Desktop tidak menggunakan
                 dialog WebUSB browser. Konfigurasi printer Anda telah dialihkan otomatis ke{' '}
-                <strong>Local Hardware Bridge (127.0.0.1:3001)</strong>. Pilih printer USB Anda
-                melalui ikon <strong>System Tray → Pengaturan Lokal &amp; PIN</strong>.
+                <strong>Local Hardware Bridge (http://127.0.0.1:3001)</strong>. Pilih printer USB
+                Anda melalui ikon <strong>System Tray → Pengaturan Lokal &amp; PIN</strong>.
               </span>
             </div>
           )}
@@ -211,14 +470,18 @@ export const PrinterConfigTab: React.FC = () => {
           {feedback && (
             <div
               role="status"
-              className={`p-3.5 rounded-lg border text-sm font-medium flex items-center gap-2.5 ${
+              className={`p-3.5 rounded-lg border text-sm font-medium flex items-start gap-2.5 ${
                 feedback.ok
                   ? 'border-[#16A34A]/40 bg-[#DCFCE7] text-[#14532D]'
                   : 'border-[#D97706]/50 bg-[#FEF3C7] text-[#78350F]'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{feedback.text}</span>
+              {feedback.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span className="break-words min-w-0">{feedback.text}</span>
             </div>
           )}
 
@@ -248,7 +511,7 @@ export const PrinterConfigTab: React.FC = () => {
                 <Usb
                   className={`w-4 h-4 shrink-0 ${isDesktop ? 'text-[#94A3B8]' : 'text-[#2563EB]'}`}
                 />
-                <div>
+                <div className="min-w-0">
                   <div className="text-sm font-semibold text-[#0F172A] flex flex-wrap items-center gap-2">
                     <span>USB Direct (WebUSB — Desktop PC)</span>
                     {isDesktop && (
@@ -280,7 +543,7 @@ export const PrinterConfigTab: React.FC = () => {
                   className="text-[#2563EB] focus:ring-[#2563EB]"
                 />
                 <Bluetooth className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <div>
+                <div className="min-w-0">
                   <div className="text-sm font-semibold text-[#0F172A]">
                     Bluetooth Mini Printer (Desktop &amp; Android)
                   </div>
@@ -305,44 +568,12 @@ export const PrinterConfigTab: React.FC = () => {
                   className="text-[#2563EB] focus:ring-[#2563EB]"
                 />
                 <Monitor className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <div>
+                <div className="min-w-0">
                   <div className="text-sm font-semibold text-[#0F172A]">
                     Browser Print / Driver OS (USB &amp; Bluetooth Classic)
                   </div>
                   <div className="text-xs text-[#475569]">
                     Menggunakan driver printer Windows/Android atau layanan print sistem
-                  </div>
-                </div>
-              </label>
-
-              <label
-                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
-                  config.mode === 'local_bridge'
-                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
-                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="printer-mode"
-                  value="local_bridge"
-                  checked={config.mode === 'local_bridge'}
-                  onChange={() => setMode('local_bridge')}
-                  className="text-[#2563EB] focus:ring-[#2563EB]"
-                />
-                <Printer className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <div>
-                  <div className="text-sm font-semibold text-[#0F172A] flex flex-wrap items-center gap-2">
-                    <span>Local Hardware Bridge (Desktop / 127.0.0.1:3001)</span>
-                    {isDesktop && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#DBEAFE] text-[#1D4ED8] border border-[#2563EB]/30">
-                        Direkomendasikan di Desktop App
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-[#475569]">
-                    Cetak langsung via NOMOR-PARKIR Desktop / Bridge (USB Windows, LAN TCP 9100,
-                    atau Simulator) + kontrol portal Arduino
                   </div>
                 </div>
               </label>
@@ -363,7 +594,7 @@ export const PrinterConfigTab: React.FC = () => {
                   className="text-[#2563EB] focus:ring-[#2563EB]"
                 />
                 <Smartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <div>
+                <div className="min-w-0">
                   <div className="text-sm font-semibold text-[#0F172A]">
                     Bluetooth Android (RawBT 1-Klik)
                   </div>
@@ -372,20 +603,224 @@ export const PrinterConfigTab: React.FC = () => {
                   </div>
                 </div>
               </label>
+
+              <label
+                className={`min-h-[48px] px-4 py-3 rounded-lg border flex items-center gap-3 cursor-pointer transition-colors ${
+                  config.mode === 'HARDWARE_BRIDGE'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF] text-[#0F172A]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="printer-mode"
+                  value="HARDWARE_BRIDGE"
+                  checked={config.mode === 'HARDWARE_BRIDGE'}
+                  onChange={() => setMode('HARDWARE_BRIDGE')}
+                  className="text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <Printer className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#0F172A] flex flex-wrap items-center gap-2">
+                    <span>Local Hardware Bridge (PC Loket — USB/LAN Otomatis)</span>
+                    {isDesktop && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#DBEAFE] text-[#1D4ED8] border border-[#2563EB]/30">
+                        Direkomendasikan di Desktop App
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#475569]">
+                    Mencetak raw ESC/POS melalui layanan lokal Bridge (http://127.0.0.1:3001)
+                    mengikuti printer aktif (USB Thermal / LAN TCP 9100).
+                  </div>
+                </div>
+              </label>
             </div>
           </div>
 
-          {/* Info Panel Mode Local Bridge */}
-          {isLocalBridgeMode && (
-            <div className="p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] text-xs text-[#1E3A8A] leading-relaxed">
-              <p className="font-bold text-sm text-[#0F172A] mb-1">
-                Terhubung ke Local Hardware Bridge (127.0.0.1:3001)
-              </p>
-              <p>
-                Pemilihan printer USB Windows, IP Printer LAN (TCP 9100), maupun Simulator diatur
-                melalui menu <strong>Pengaturan Lokal &amp; PIN</strong> pada ikon System Tray
-                aplikasi Desktop (atau Panel Uji Meja).
-              </p>
+          {/* Panel Konfigurasi Local Hardware Bridge */}
+          {isHardwareBridgeMode && (
+            <div className="p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF]/60 space-y-4">
+              {/* Input URL Hardware Bridge */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="hardware-bridge-url-input"
+                    className="block text-sm font-semibold text-[#0F172A]"
+                  >
+                    URL Local Hardware Bridge
+                  </label>
+                  {isDesktop && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFFFFF] text-[#1D4ED8] border border-[#2563EB]/30">
+                      Read-only (Desktop App)
+                    </span>
+                  )}
+                </div>
+                <input
+                  id="hardware-bridge-url-input"
+                  type="url"
+                  readOnly={isDesktop}
+                  value={isDesktop ? getHardwareBridgeBaseUrl() : bridgeUrlInput}
+                  onChange={(e) => {
+                    setBridgeUrlInput(e.target.value);
+                    if (bridgeUrlError) {
+                      setBridgeUrlError(null);
+                    }
+                  }}
+                  placeholder={DEFAULT_BRIDGE_URL}
+                  className={`w-full min-h-[44px] px-3.5 rounded-lg border font-mono-tabular text-sm font-semibold focus:outline-none ${
+                    isDesktop
+                      ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#475569] cursor-not-allowed'
+                      : bridgeUrlError
+                        ? 'border-[#DC2626] bg-[#FEF2F2] text-[#0F172A] focus:border-[#DC2626]'
+                        : 'border-[#CBD5E1] bg-[#FFFFFF] text-[#0F172A] focus:border-[#2563EB]'
+                  }`}
+                />
+                {bridgeUrlError ? (
+                  <p role="alert" className="text-xs font-semibold text-[#DC2626]">
+                    {bridgeUrlError}
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#1E3A8A]">
+                    Default <code className="font-mono-tabular font-semibold">{DEFAULT_BRIDGE_URL}</code>. Disimpan lokal di perangkat ini tanpa konsumsi kuota database.
+                  </p>
+                )}
+              </div>
+
+              {/* Pilihan Format Kode Pindai (barcodeMode) */}
+              <div className="space-y-2">
+                <span className="block text-sm font-semibold text-[#0F172A]">
+                  Format Kode Pindai di Karcis
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {BARCODE_MODE_OPTIONS.map((option) => {
+                    const selected = activeBarcodeMode === option.value;
+                    return (
+                      <label
+                        key={option.value}
+                        className={`min-h-[48px] px-3 py-2.5 rounded-lg border flex items-start gap-2 cursor-pointer transition-colors ${
+                          selected
+                            ? 'border-2 border-[#2563EB] bg-[#FFFFFF] text-[#0F172A]'
+                            : 'border-[#CBD5E1] bg-[#FFFFFF]/80 text-[#475569] hover:bg-[#FFFFFF]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="printer-barcode-mode"
+                          value={option.value}
+                          checked={selected}
+                          onChange={() => setBarcodeMode(option.value)}
+                          className="mt-1 text-[#2563EB] focus:ring-[#2563EB]"
+                        />
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-1 text-xs font-bold text-[#0F172A]">
+                            {option.value === 'qr' ? (
+                              <QrCode className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                            ) : (
+                              <ScanBarcode className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                            )}
+                            <span className="truncate">{option.label}</span>
+                          </span>
+                          <span className="block text-[11px] text-[#475569] mt-0.5 leading-snug">
+                            {option.description}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Status Koneksi Live Bridge */}
+              <div className="p-3.5 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+                    Status Koneksi Live Bridge
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshBridgeStatus()}
+                    disabled={isRefreshingBridge}
+                    className="min-h-[36px] px-3 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#EFF6FF] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${isRefreshingBridge ? 'animate-spin' : ''}`} />
+                    <span>{isRefreshingBridge ? 'Memuat...' : 'Refresh Status'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-w-0">
+                    <p className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                      {bridgeWsState === 'connected' ? (
+                        <Wifi className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                      ) : (
+                        <WifiOff
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            bridgeWsState === 'connecting' ? 'text-[#D97706]' : 'text-[#DC2626]'
+                          }`}
+                        />
+                      )}
+                      <span>WebSocket</span>
+                    </p>
+                    <p
+                      className={`text-xs font-bold mt-1 ${
+                        bridgeWsState === 'connected'
+                          ? 'text-[#15803D]'
+                          : bridgeWsState === 'connecting'
+                            ? 'text-[#B45309]'
+                            : 'text-[#DC2626]'
+                      }`}
+                    >
+                      {wsLabel}
+                    </p>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-w-0">
+                    <p className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                      <Cpu
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          arduinoConnected ? 'text-[#16A34A]' : 'text-[#D97706]'
+                        }`}
+                      />
+                      <span>Arduino COM Port</span>
+                    </p>
+                    <p
+                      className={`text-xs font-bold mt-1 truncate ${
+                        arduinoConnected ? 'text-[#15803D]' : 'text-[#B45309]'
+                      }`}
+                    >
+                      {arduinoPortLabel}
+                    </p>
+                  </div>
+
+                  <div className="p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-w-0">
+                    <p className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                      <Printer className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span>Printer Aktif</span>
+                    </p>
+                    <p
+                      className="text-xs font-bold text-[#0F172A] mt-1 break-words"
+                      title={bridgePrinterLabel}
+                    >
+                      {bridgePrinterLabel}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleTestBridgePrint()}
+                  disabled={isTestingBridge}
+                  className="w-full min-h-[44px] px-4 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                >
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isTestingBridge
+                      ? 'Menguji Koneksi & Mencetak...'
+                      : 'Tes Koneksi & Cetak Karcis via Bridge'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -621,10 +1056,37 @@ export const PrinterConfigTab: React.FC = () => {
                 >
                   {sampleTicket.ticketNumber}
                 </p>
-                <div
-                  className="mt-2.5 flex justify-center bg-[#FFFFFF]"
-                  dangerouslySetInnerHTML={{ __html: previewQrSvg }}
-                />
+                {showQrPreview && (
+                  <div
+                    className="mt-2.5 flex justify-center bg-[#FFFFFF]"
+                    dangerouslySetInnerHTML={{ __html: previewQrSvg }}
+                  />
+                )}
+                {showCode128Preview && (
+                  <div className="mt-2.5 flex flex-col items-center bg-[#FFFFFF] px-1">
+                    <svg
+                      role="img"
+                      aria-label={`Barcode Code 128 ${sampleTicket.ticketNumber}`}
+                      viewBox={`0 0 ${previewCode128.totalWidth} 44`}
+                      preserveAspectRatio="none"
+                      className="w-full max-w-[200px] h-11 bg-[#FFFFFF]"
+                    >
+                      {previewCode128.bars.map((bar) => (
+                        <rect
+                          key={bar.x}
+                          x={bar.x}
+                          y={0}
+                          width={bar.width}
+                          height={44}
+                          fill="#000000"
+                        />
+                      ))}
+                    </svg>
+                    <span className="mt-1 font-mono-tabular text-[11px] font-bold tracking-[0.2em] pl-[0.2em] text-[#0F172A]">
+                      {sampleTicket.ticketNumber}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* 3. Blok Detail Kendaraan */}

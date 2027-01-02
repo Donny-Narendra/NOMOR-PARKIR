@@ -51,6 +51,7 @@ const OP_PRIORITY: Record<SyncOperationType, number> = {
   PARKING_EXIT: 2,
   OFFLINE_CLAIM: 2,
   CANCEL: 3,
+  GATE_OVERRIDE: 4,
 };
 
 export function useOfflineSync({

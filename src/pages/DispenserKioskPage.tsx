@@ -506,7 +506,7 @@ export const DispenserKioskPage: React.FC<DispenserKioskPageProps> = ({
       };
 
       const printResult =
-        printerCfg.mode === 'local_bridge' || shouldAutoConnectBridge()
+        printerCfg.mode === 'HARDWARE_BRIDGE' || shouldAutoConnectBridge()
           ? await printAndOpenEntryViaBridge(buildEscPosTicketBytes(ticketPayload, printerCfg), {
               ticket_number: tx.ticket_number,
               site_name: printerCfg.venueName,

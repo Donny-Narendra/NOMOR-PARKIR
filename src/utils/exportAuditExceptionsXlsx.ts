@@ -15,6 +15,8 @@ function formatActionTypeLabel(actionType: ExceptionActionType): string {
       return 'KARCIS HILANG';
     case 'DOWNGRADE':
       return 'TURUN KATEGORI';
+    case 'GATE_OVERRIDE':
+      return 'BUKA PORTAL MANUAL';
   }
 }
 
