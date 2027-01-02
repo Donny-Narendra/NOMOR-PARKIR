@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-> **Current Phase**: Phase 17 Complete (5/5 plans executed)
+> **Current Phase**: Phase 17 Verified (26/26 must-haves)
 > **Milestone**: v1.0
 
 ## Must-Haves (from SPEC)
@@ -210,7 +210,7 @@
 - `npm test` di dalam `hardware-bridge/` lulus seluruh skenario: byte ESC/POS QR Code (`0x1D, 0x28, 0x6B`) & Auto-Cutter (`0x1D, 0x56`) + `rawEscPosBase64`, pengiriman `lanTransport.js` -> `simulator.js` (`127.0.0.1:9100`) mengekstrak QR 6 digit & mendeteksi auto-cutter, skenario fail-safe simulator mati -> `POST /api/entry/print-and-open` mengembalikan HTTP `502` dan tidak mengirim `OPEN_ENTRY`, serta `GET /api/status` dan `GET /api/printers/usb` mengembalikan JSON valid
 
 ### Phase 17: Integrasi Frontend ke Local Hardware Bridge & Mode Bisnis 3 (Gerbang Otomatis Terpadu 1 PC Loket)
-**Status**: ✅ Complete (5/5 plans executed; siap `/verify 17`)
+**Status**: ✅ Verified (5/5 plans executed; 26/26 must-haves verified in `.gsd/phases/17/VERIFICATION.md`)
 **Depends on**: Phase 16
 **Objective**: Menghubungkan aplikasi web **NOMOR-PARKIR** dengan layanan lokal **Local Hardware Bridge** (`http://127.0.0.1:3001` & `ws://127.0.0.1:3001`) agar mendukung pencetakan langsung USB Thermal / LAN TCP 9100 serta **Mode Bisnis 3 (`AUTO_GATE_BRIDGE` — Gerbang Otomatis Terpadu 1 PC Loket)** yang menjalankan pintu masuk otomatis di latar belakang (Tombol Arcade -> buat nomor 6 digit -> cetak karcis & barcode/QR -> buka Portal Masuk CH1 secara fail-safe) sambil layar utama tetap dipakai kasir memproses pintu keluar (scan/ketik `F2` -> pilih jenis kendaraan aktif `1`–`9` -> Sudah Dibayar -> buka Portal Keluar CH2), dengan tetap menjaga Mode 1 (`STAFF`), Mode 2 (`DISPENSER`), seluruh metode printer lama, offline-first `Dexie.js`, zero D1 polling, dan TypeScript ketat tanpa `any`.
 **Deliverables**:

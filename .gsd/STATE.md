@@ -1,5 +1,5 @@
 ---
-updated: 2027-01-02T21:15:00+07:00
+updated: 2027-01-02T21:30:00+07:00
 ---
 
 # Project State
@@ -8,17 +8,19 @@ updated: 2027-01-02T21:15:00+07:00
 
 **Milestone:** v1.0
 **Phase:** 17 - Integrasi Frontend ke Local Hardware Bridge & Mode Bisnis 3 (Gerbang Otomatis Terpadu 1 PC Loket)
-**Status:** Complete (5/5 plans executed, 13/13 tasks committed; siap `/verify 17`)
-**Plan:** 17.1 – 17.5 completed (`.gsd/phases/17/17-1-SUMMARY.md` – `17-5-SUMMARY.md`)
+**Status:** Verified (5/5 plans executed, 13/13 tasks committed, 26/26 must-haves verified)
+**Plan:** 17.1 – 17.5 completed (`.gsd/phases/17/17-1-SUMMARY.md` – `17-5-SUMMARY.md`, `.gsd/phases/17/VERIFICATION.md`)
 
 ## Last Action
 
-Phase 17 selesai dieksekusi penuh dalam 4 wave (`17-1` -> `17-2` -> `17-3` -> `17-4` -> `17-5`, seluruh 13 task atomic-committed) dan lolos seluruh verifikasi otomatis akhir: `npm run typecheck` (0 error), `npm run typecheck:functions` (0 error), `npm run build` (Vite + PWA SW sukses), `npm run test:printer` (20/20 PASS), dan `hardware-bridge/ npm test` (8/8 PASS). Migrasi D1 lokal `0009_add_manual_gate_override_audit.sql` telah diterapkan ke `nomor-parkir-db` (`--local`).
+Phase 17 terverifikasi independen via `gsd-verifier` (**26/26 must-haves PASS** di `.gsd/phases/17/VERIFICATION.md`): `npm run typecheck` (0 error), `npm run typecheck:functions` (0 error), `npm run build` (Vite + PWA SW sukses), `npm run test:printer` (20/20 PASS), `hardware-bridge/ npm test` (8/8 PASS), migrasi D1 lokal `0009_add_manual_gate_override_audit.sql` terpasang dengan `GATE_OVERRIDE`, 0 tipe `any`, 0 polling REST D1 baru, fail-safe `ENTRY_PRESSED` cetak-baru-simpan + `beforeunload`, `EmergencyGateModal`, dan Mode Bisnis 3 (`AUTO_GATE_BRIDGE`) terverifikasi penuh.
 
 ## Next Steps
 
-1. Jalankan `/verify 17` untuk verifikasi independen terhadap seluruh must-haves Phase 17.
-2. Lakukan uji meja langsung di PC loket Windows dengan Local Hardware Bridge (`http://127.0.0.1:3001`), Arduino (`COM3`), dan Printer Thermal USB (`58mm Series Printer`) untuk menguji Mode Bisnis 3 (`AUTO_GATE_BRIDGE`), cetak Barcode Code 128/QR, buka CH1/CH2 otomatis, dan skenario fail-safe HTTP `502`.
+1. Uji meja langsung di PC loket Windows dengan Local Hardware Bridge (`http://127.0.0.1:3001`), Arduino (`COM3`), dan Printer Thermal USB (`58mm Series Printer`):
+   - Aktifkan metode printer **Local Hardware Bridge** di Tab Konfigurasi Printer Thermal & klik **Tes Koneksi & Cetak Karcis via Bridge**.
+   - Aktifkan **Mode Gerbang Otomatis Terpadu (1 PC Loket — Hardware Bridge)** di Tab Mode Dispenser & Perangkat, uji tombol diagnostik CH1/CH2.
+   - Uji end-to-end tombol arcade (`ENTRY_PRESSED` -> karcis 6 digit & QR/Code 128 -> CH1 buka -> tampil di **SEDANG PARKIR** tanpa geser fokus `F2` -> ketik/scan 6 digit -> pilih kategori -> **Sudah Dibayar & Buka Portal Keluar** -> CH2 buka) serta uji fail-safe saat Simulator LAN dimatikan (HTTP `502`, CH1 tetap tertutup, tanpa karcis menggantung).
 
 ## Active Decisions
 
