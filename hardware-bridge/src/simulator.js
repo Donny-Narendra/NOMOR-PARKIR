@@ -23,11 +23,14 @@ const ESC_THREE_BYTE_CMDS = new Set([
 const GS_THREE_BYTE_CMDS = new Set([
   0x21, // GS ! n   (select character size)
   0x42, // GS B n   (reverse print)
+  0x48, // GS H n   (select HRI print position)
+  0x68, // GS h n   (set barcode height)
+  0x77, // GS w n   (set barcode width)
 ]);
 
 /**
  * Parses a raw ESC/POS buffer byte-by-byte, skipping control sequences so binary parameters
- * never corrupt extracted ASCII text, QR payloads, or Auto-Cutter detection.
+ * never corrupt extracted ASCII text, QR/barcode payloads, or Auto-Cutter detection.
  *
  * @param {Buffer} buffer
  * @returns {{
@@ -35,6 +38,8 @@ const GS_THREE_BYTE_CMDS = new Set([
  *   rawText: string,
  *   qrCodes: string[],
  *   primaryQrCode: string | null,
+ *   barcodes: string[],
+ *   primaryBarcode: string | null,
  *   hasAutoCutter: boolean,
  *   byteLength: number,
  * }}
@@ -42,6 +47,7 @@ const GS_THREE_BYTE_CMDS = new Set([
 function parseEscPosBuffer(buffer) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.alloc(0);
   const qrCodes = [];
+  const barcodes = [];
   let hasAutoCutter = false;
   const textChars = [];
 
@@ -70,6 +76,27 @@ function parseEscPosBuffer(buffer) {
         }
 
         i += Math.max(5, 5 + paramLen);
+        continue;
+      }
+      break;
+    }
+
+    // GS k 73 n ... (1D Barcode Code 128)
+    if (byte === 0x1d && buf[i + 1] === 0x6b && buf[i + 2] === 0x49) {
+      if (i + 4 <= buf.length) {
+        const len = buf[i + 3];
+        const dataStart = i + 4;
+        const dataEnd = Math.min(buf.length, dataStart + len);
+        let barcodeSlice = buf.subarray(dataStart, dataEnd);
+        if (
+          barcodeSlice.length >= 2 &&
+          barcodeSlice[0] === 0x7b &&
+          (barcodeSlice[1] === 0x41 || barcodeSlice[1] === 0x42 || barcodeSlice[1] === 0x43)
+        ) {
+          barcodeSlice = barcodeSlice.subarray(2);
+        }
+        barcodes.push(barcodeSlice.toString('ascii'));
+        i += 4 + len;
         continue;
       }
       break;
@@ -135,6 +162,8 @@ function parseEscPosBuffer(buffer) {
     rawText,
     qrCodes,
     primaryQrCode: qrCodes[0] || null,
+    barcodes,
+    primaryBarcode: barcodes[0] || null,
     hasAutoCutter,
     byteLength: buf.length,
   };
@@ -169,6 +198,9 @@ function formatReceiptPreview(jobNumber, timestamp, parsed) {
 
   lines.push(`+${BORDER_DASH}+`);
   lines.push(`| [QR CODE 6 DIGIT]: ${qrLabel}`);
+  if (safeParsed.primaryBarcode) {
+    lines.push(`| [BARCODE CODE128]: ${safeParsed.primaryBarcode}`);
+  }
   lines.push(`| [AUTO-CUTTER]: ${cutterLabel}`);
   lines.push(`+${BORDER_EQ}+`);
 

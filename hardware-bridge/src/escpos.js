@@ -153,6 +153,48 @@ function buildQrCodeBuffer(data, moduleSize = 6) {
 }
 
 /**
+ * Normalizes barcode output mode for thermal ticket printing.
+ * Defaults to 'qr' for empty or unknown values to preserve backwards compatibility.
+ * @param {unknown} rawMode
+ * @returns {'qr' | 'code128' | 'both'}
+ */
+function normalizeBarcodeMode(rawMode) {
+  if (typeof rawMode !== 'string') return 'qr';
+  const normalized = rawMode.trim().toLowerCase();
+  if (normalized === 'code128' || normalized === 'both') {
+    return normalized;
+  }
+  return 'qr';
+}
+
+/**
+ * Builds native ESC/POS GS k 73 Code 128 (Code Set B) barcode commands.
+ * Height: 80 dots, module width: 2 dots (fits 58mm thermal paper), HRI off.
+ * @param {unknown} data
+ * @returns {Buffer}
+ */
+function buildCode128Buffer(data) {
+  const normalizedData = sanitizeAscii(data) || '000000';
+  const rawBytes = Buffer.from(normalizedData, 'ascii');
+  // GS k 73 n accepts a single-byte length (n = payload + 2 bytes for "{B")
+  const payloadBytes = rawBytes.length > 253 ? rawBytes.subarray(0, 253) : rawBytes;
+
+  const setHeight = Buffer.from([0x1d, 0x68, 0x50]); // GS h 80
+  const setWidth = Buffer.from([0x1d, 0x77, 0x02]); // GS w 2
+  const setHriOff = Buffer.from([0x1d, 0x48, 0x00]); // GS H 0
+  const printHeader = Buffer.from([
+    0x1d,
+    0x6b,
+    0x49, // GS k 73 (Code 128)
+    payloadBytes.length + 2,
+    0x7b,
+    0x42, // Code Set B ("{B")
+  ]);
+
+  return Buffer.concat([setHeight, setWidth, setHriOff, printHeader, payloadBytes]);
+}
+
+/**
  * Decodes and strictly validates a raw ESC/POS Base64 string.
  * @param {string} rawBase64
  * @returns {Buffer}
@@ -187,22 +229,40 @@ function buildTicketBuffer(payload, defaults = {}) {
     return decodeRawEscPosBase64(data.rawEscPosBase64);
   }
 
-  // Path B: Construct full parking entry ticket buffer
-  const ticketNumber = sanitizeAscii(data.ticket_number).toUpperCase() || '000000';
+  // Path B: Construct full parking entry ticket buffer (accepts camelCase and snake_case)
+  const ticketNumber =
+    sanitizeAscii(data.ticketNumber ?? data.ticket_number).toUpperCase() || '000000';
   const siteName = (
-    sanitizeAscii(data.site_name) ||
-    sanitizeAscii(opts.siteName) ||
+    sanitizeAscii(data.siteName ?? data.site_name) ||
+    sanitizeAscii(opts.siteName ?? opts.site_name) ||
     'PARKIR WISATA'
   ).toUpperCase();
-  const entryTime = formatEntryTimeWib(data.entry_time);
-  const vehicleName = sanitizeAscii(data.vehicle_name) || 'Ditentukan di Keluar';
-  const rateText = sanitizeAscii(data.rate_text) || 'Tarif sesuai jenis kendaraan di keluar';
+  const entryTime = formatEntryTimeWib(data.entryTime ?? data.entry_time);
+  const vehicleName =
+    sanitizeAscii(data.vehicleName ?? data.vehicle_name) || 'Ditentukan di Keluar';
+  const rateText =
+    sanitizeAscii(data.rateText ?? data.rate_text) || 'Tarif sesuai jenis kendaraan di keluar';
+  const footerMessage = sanitizeAscii(
+    data.footerMessage ?? data.footer_message ?? opts.footerMessage ?? opts.footer_message
+  );
+  const barcodeMode = normalizeBarcodeMode(
+    data.barcodeMode ?? data.barcode_mode ?? opts.barcodeMode ?? opts.barcode_mode ?? 'qr'
+  );
+  const isReprint = (data.isReprint ?? data.is_reprint) === true;
+  const rawReprintTime = data.reprintTime ?? data.reprint_time;
+  const reprintTime =
+    rawReprintTime !== undefined &&
+    rawReprintTime !== null &&
+    String(rawReprintTime).trim() !== ''
+      ? formatEntryTimeWib(rawReprintTime)
+      : '';
 
+  const rawPayloadFine = data.lostTicketFine ?? data.lost_ticket_fine;
   const hasPayloadFine =
-    data.lost_ticket_fine !== undefined &&
-    data.lost_ticket_fine !== null &&
-    data.lost_ticket_fine !== '';
-  const rawFine = hasPayloadFine ? Number(data.lost_ticket_fine) : Number(opts.lostTicketFine);
+    rawPayloadFine !== undefined && rawPayloadFine !== null && rawPayloadFine !== '';
+  const rawFine = hasPayloadFine
+    ? Number(rawPayloadFine)
+    : Number(opts.lostTicketFine ?? opts.lost_ticket_fine);
   const lostTicketFine = Number.isFinite(rawFine) && rawFine > 0 ? Math.round(rawFine) : 0;
 
   const chunks = [
@@ -210,13 +270,20 @@ function buildTicketBuffer(payload, defaults = {}) {
     ESC_INIT,
     ALIGN_CENTER,
 
-    // 2. Venue header (double width+height, bold) + subtitle + divider
+    // 2. Venue header (double width+height, bold) + subtitle + optional reprint marker + divider
     SIZE_DOUBLE,
     BOLD_ON,
     asciiLine(siteName),
     SIZE_NORMAL,
     BOLD_OFF,
     asciiLine('KARCIS PARKIR MASUK'),
+  ];
+
+  if (isReprint) {
+    chunks.push(BOLD_ON, asciiLine('*** [CETAK ULANG / DUPLIKAT] ***'), BOLD_OFF);
+  }
+
+  chunks.push(
     asciiLine(DOUBLE_DIVIDER),
 
     // 3. Hero Block: 6-digit ticket number (3x3, bold)
@@ -225,33 +292,52 @@ function buildTicketBuffer(payload, defaults = {}) {
     BOLD_ON,
     asciiLine(ticketNumber),
     SIZE_NORMAL,
-    BOLD_OFF,
+    BOLD_OFF
+  );
 
-    // 4. Native QR Code (Model 2, module size 6, EC-M) + newline + divider
-    buildQrCodeBuffer(ticketNumber, 6),
-    Buffer.from('\n', 'ascii'),
+  // 4. Scannable code block ('qr', 'code128', or 'both') + divider
+  if (barcodeMode === 'qr' || barcodeMode === 'both') {
+    chunks.push(buildQrCodeBuffer(ticketNumber, 6), Buffer.from('\n', 'ascii'));
+  }
+  if (barcodeMode === 'code128' || barcodeMode === 'both') {
+    chunks.push(buildCode128Buffer(ticketNumber), Buffer.from('\n', 'ascii'));
+  }
+
+  chunks.push(
     asciiLine(DOUBLE_DIVIDER),
 
-    // 5. Ticket details (left aligned) + dashed divider
+    // 5. Ticket details (left aligned) + optional reprint timestamp + dashed divider
     ALIGN_LEFT,
     asciiLine(`Masuk: ${entryTime}`),
     asciiLine(`Jenis: ${vehicleName}`),
-    asciiLine(`Tarif: ${rateText}`),
+    asciiLine(`Tarif: ${rateText}`)
+  );
+
+  if (isReprint && reprintTime) {
+    chunks.push(asciiLine(`Dicetak ulang: ${reprintTime}`));
+  }
+
+  chunks.push(
     asciiLine(DASH_DIVIDER),
 
     // 6. Warning footer (center, bold) + optional lost-ticket fine
     ALIGN_CENTER,
     BOLD_ON,
     asciiLine('SIMPAN KARCIS INI'),
-    asciiLine('KARCIS HILANG WAJIB TUNJUKKAN STNK'),
-  ];
+    asciiLine('KARCIS HILANG WAJIB TUNJUKKAN STNK')
+  );
 
   if (lostTicketFine > 0) {
     chunks.push(asciiLine(`DENDA KARCIS HILANG: ${formatRupiah(lostTicketFine)}`));
   }
 
+  chunks.push(BOLD_OFF);
+
+  if (footerMessage) {
+    chunks.push(asciiLine(footerMessage));
+  }
+
   chunks.push(
-    BOLD_OFF,
     // 7. Feed 4 lines + Auto-Cutter (GS V 66 0)
     FEED_4,
     AUTO_CUTTER
@@ -263,6 +349,8 @@ function buildTicketBuffer(payload, defaults = {}) {
 module.exports = {
   buildTicketBuffer,
   buildQrCodeBuffer,
+  buildCode128Buffer,
+  normalizeBarcodeMode,
   formatEntryTimeWib,
   formatRupiah,
   sanitizeAscii,
