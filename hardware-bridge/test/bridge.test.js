@@ -8,10 +8,18 @@ const os = require('os');
 const path = require('path');
 const { WebSocket } = require('ws');
 
-const { buildTicketBuffer, ESC_POS } = require('../src/escpos');
+const {
+  buildTicketBuffer,
+  normalizeBarcodeMode,
+  ESC_POS,
+} = require('../src/escpos');
 const { ArduinoManager } = require('../src/arduino');
 const { sendRawToTcp } = require('../src/printers/lanTransport');
-const { createSimulatorServer } = require('../src/simulator');
+const {
+  createSimulatorServer,
+  parseEscPosBuffer,
+  formatReceiptPreview,
+} = require('../src/simulator');
 const { createBridgeServer, isAllowedOrigin } = require('../src/bridge');
 
 const REAL_CONFIG_PATH = path.join(__dirname, '..', 'config.json');
@@ -587,4 +595,214 @@ test('Test 6 — ArduinoManager.restart(), POST /api/arduino/restart, POST /api/
   assert.equal(saved.pinSalt, 'cafebabe');
   assert.equal(saved.targetUrl, 'https://nomor-parkir.pages.dev');
   assert.ok(statusUpdates.length >= 1);
+});
+
+test('Test 7 — ESC/POS Code 128, barcodeMode both/default, payload camelCase & snake_case, dan parser simulator', () => {
+  // normalizeBarcodeMode fallback & case-insensitivity
+  assert.equal(normalizeBarcodeMode(undefined), 'qr');
+  assert.equal(normalizeBarcodeMode(null), 'qr');
+  assert.equal(normalizeBarcodeMode(''), 'qr');
+  assert.equal(normalizeBarcodeMode('unknown'), 'qr');
+  assert.equal(normalizeBarcodeMode('CODE128'), 'code128');
+  assert.equal(normalizeBarcodeMode(' both '), 'both');
+
+  // Default tetap QR-only
+  const defaultBuf = buildTicketBuffer({ ticket_number: '390001' });
+  const defaultParsed = parseEscPosBuffer(defaultBuf);
+  assert.equal(defaultParsed.primaryQrCode, '390001');
+  assert.equal(defaultParsed.primaryBarcode, null);
+  assert.equal(defaultParsed.hasAutoCutter, true);
+
+  // Code 128 dengan payload camelCase
+  const code128Buf = buildTicketBuffer({
+    ticketNumber: '390005',
+    siteName: 'PARKIR BARU',
+    entryTime: '2027-01-02T05:00:00Z',
+    vehicleName: 'Motor',
+    rateText: 'Rp 3.000',
+    footerMessage: 'TERIMA KASIH',
+    lostTicketFine: 20000,
+    barcodeMode: 'code128',
+  });
+  const expectedCode128Cmd = Buffer.from([
+    0x1d, 0x68, 0x50,
+    0x1d, 0x77, 0x02,
+    0x1d, 0x48, 0x00,
+    0x1d, 0x6b, 0x49, 0x08, 0x7b, 0x42,
+    ...Buffer.from('390005', 'ascii'),
+  ]);
+  assert.ok(
+    code128Buf.includes(expectedCode128Cmd),
+    'Harus memuat urutan byte native ESC/POS Code 128 GS h/w/H + GS k 73 Code Set B'
+  );
+
+  const code128Parsed = parseEscPosBuffer(code128Buf);
+  assert.equal(code128Parsed.primaryBarcode, '390005');
+  assert.equal(code128Parsed.primaryQrCode, null);
+  assert.equal(code128Parsed.hasAutoCutter, true);
+  assert.ok(code128Parsed.rawText.includes('PARKIR BARU'));
+  assert.ok(code128Parsed.rawText.includes('12.00 WIB'));
+  assert.ok(code128Parsed.rawText.includes('Motor'));
+  assert.ok(code128Parsed.rawText.includes('Rp 3.000'));
+  assert.ok(code128Parsed.rawText.includes('20.000'));
+  assert.ok(code128Parsed.rawText.includes('TERIMA KASIH'));
+  assert.equal(
+    code128Parsed.rawText.includes('{B'),
+    false,
+    'Prefix Code Set {B tidak boleh bocor ke rawText'
+  );
+  const preview = formatReceiptPreview(1, '2027-01-02T05:00:00Z', code128Parsed);
+  assert.ok(preview.includes('[BARCODE CODE128]: 390005'));
+
+  // Mode 'both': QR dan Code 128 tercetak bersamaan
+  const bothBuf = buildTicketBuffer({
+    ticketNumber: '390005',
+    barcodeMode: 'both',
+  });
+  const bothParsed = parseEscPosBuffer(bothBuf);
+  assert.equal(bothParsed.primaryBarcode, '390005');
+  assert.equal(bothParsed.primaryQrCode, '390005');
+  assert.equal(bothParsed.hasAutoCutter, true);
+
+  // Passthrough rawEscPosBase64 tetap byte-identik walau barcodeMode diset
+  const customRaw = Buffer.from([0x1b, 0x40, 0x58, 0x0a, 0x1d, 0x56, 0x42, 0x00]);
+  const passthroughBuf = buildTicketBuffer({
+    rawEscPosBase64: customRaw.toString('base64'),
+    barcodeMode: 'code128',
+  });
+  assert.deepEqual(passthroughBuf, customRaw);
+});
+
+test('Test 8 — POST /api/printer/print (both + reprint & 502), POST /api/printer/test (barcodeMode), dan CORS/PNA', async (t) => {
+  const originalRealConfig = fs.readFileSync(REAL_CONFIG_PATH, 'utf8');
+  const { sim, port: simPort } = await startSimulatorWithFallback(0);
+  const mockArduino = createMockArduino({ connected: true });
+  const tempConfigPath = createTempConfig(t, {
+    printerMode: 'simulator',
+    simulatorHost: '127.0.0.1',
+    simulatorPort: simPort,
+    printerTimeoutMs: 1500,
+  });
+
+  const bridge = createBridgeServer({
+    configPath: tempConfigPath,
+    configOverride: { bridgePort: 0 },
+    arduinoManager: mockArduino,
+    autoStartArduino: false,
+  });
+  const addr = await bridge.start();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  t.after(async () => {
+    await bridge.stop();
+    await sim.stop();
+  });
+
+  // 8a. Preflight OPTIONS & POST untuk https://nomor-parkir.pages.dev dan http://localhost:5173
+  for (const origin of ['https://nomor-parkir.pages.dev', 'http://localhost:5173']) {
+    const optRes = await fetch(`${baseUrl}/api/printer/print`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Private-Network': 'true',
+      },
+    });
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers.get('access-control-allow-origin'), origin);
+    assert.equal(optRes.headers.get('access-control-allow-private-network'), 'true');
+  }
+
+  // 8b. POST /api/printer/print dengan camelCase + barcodeMode: 'both' + isReprint: true
+  const printRes = await fetch(`${baseUrl}/api/printer/print`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://nomor-parkir.pages.dev',
+    },
+    body: JSON.stringify({
+      ticketNumber: '390005',
+      siteName: 'PARKIR WISATA',
+      barcodeMode: 'both',
+      isReprint: true,
+      reprintTime: '2027-01-02T06:30:00Z',
+      footerMessage: 'SELAMAT JALAN',
+    }),
+  });
+  assert.equal(printRes.status, 200);
+  assert.equal(printRes.headers.get('access-control-allow-origin'), 'https://nomor-parkir.pages.dev');
+  assert.equal(printRes.headers.get('access-control-allow-private-network'), 'true');
+  const printJson = await printRes.json();
+  assert.equal(printJson.ok, true);
+  assert.equal(printJson.printed, true);
+
+  await waitFor(() => sim.jobs.length === 1);
+  assert.equal(sim.jobs[0].parsed.primaryBarcode, '390005');
+  assert.equal(sim.jobs[0].parsed.primaryQrCode, '390005');
+  assert.equal(sim.jobs[0].parsed.hasAutoCutter, true);
+  assert.ok(sim.jobs[0].parsed.rawText.includes('[CETAK ULANG / DUPLIKAT]'));
+  assert.ok(sim.jobs[0].parsed.rawText.includes('Dicetak ulang:'));
+  assert.ok(sim.jobs[0].parsed.rawText.includes('13.30 WIB'));
+  assert.ok(sim.jobs[0].parsed.rawText.includes('SELAMAT JALAN'));
+  assert.equal(mockArduino.sentCommands.length, 0);
+
+  // 8c. POST /api/printer/test meneruskan barcodeMode, siteName, footerMessage, ticketNumber tanpa memicu Arduino
+  const testRes = await fetch(`${baseUrl}/api/printer/test`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'http://localhost:5173',
+    },
+    body: JSON.stringify({
+      ticketNumber: '770001',
+      siteName: 'UJI PARKIR',
+      footerMessage: 'TES FOOTER',
+      barcodeMode: 'code128',
+    }),
+  });
+  assert.equal(testRes.status, 200);
+  assert.equal(testRes.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+  assert.equal(testRes.headers.get('access-control-allow-private-network'), 'true');
+  const testJson = await testRes.json();
+  assert.equal(testJson.ok, true);
+  assert.equal(testJson.ticket_number, '770001');
+
+  await waitFor(() => sim.jobs.length === 2);
+  assert.equal(sim.jobs[1].parsed.primaryBarcode, '770001');
+  assert.equal(sim.jobs[1].parsed.primaryQrCode, null);
+  assert.ok(sim.jobs[1].parsed.rawText.includes('UJI PARKIR'));
+  assert.ok(sim.jobs[1].parsed.rawText.includes('TES FOOTER'));
+  assert.equal(mockArduino.sentCommands.length, 0);
+
+  // 8d. POST /api/printer/print saat simulator mati mengembalikan HTTP 502 tanpa memicu Arduino
+  const deadPort = await getClosedTcpPort();
+  const deadConfigPath = createTempConfig(t, {
+    printerMode: 'simulator',
+    simulatorHost: '127.0.0.1',
+    simulatorPort: deadPort,
+    printerTimeoutMs: 1000,
+  });
+  const deadBridge = createBridgeServer({
+    configPath: deadConfigPath,
+    configOverride: { bridgePort: 0 },
+    arduinoManager: mockArduino,
+    autoStartArduino: false,
+  });
+  const deadAddr = await deadBridge.start();
+  t.after(async () => {
+    await deadBridge.stop();
+  });
+
+  const failRes = await fetch(`http://127.0.0.1:${deadAddr.port}/api/printer/print`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticketNumber: '390006', barcodeMode: 'code128' }),
+  });
+  assert.equal(failRes.status, 502);
+  const failJson = await failRes.json();
+  assert.equal(failJson.ok, false);
+  assert.equal(failJson.stage, 'printer');
+  assert.equal(mockArduino.sentCommands.length, 0);
+
+  // Pastikan config.json asli repo tidak berubah
+  assert.equal(fs.readFileSync(REAL_CONFIG_PATH, 'utf8'), originalRealConfig);
 });

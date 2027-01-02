@@ -542,14 +542,26 @@ function createBridgeServer(options = {}) {
     // Print test ticket WITHOUT triggering Arduino gate relay
     if (method === 'POST' && pathname === '/api/printer/test') {
       const body = await readJsonBody(req);
+      const resolvedTicketNumber = body.ticketNumber ?? body.ticket_number ?? '119999';
+      const resolvedSiteName = body.siteName ?? body.site_name ?? config.siteName;
+      const resolvedFooterMessage = body.footerMessage ?? body.footer_message;
+      const resolvedBarcodeMode = body.barcodeMode ?? body.barcode_mode;
       const ticketPayload = {
-        ticket_number: '119999',
-        site_name: config.siteName,
-        vehicle_name: 'Ditentukan di Keluar',
-        rate_text: 'KARCIS UJI PRINTER (QR 6 DIGIT)',
-        lost_ticket_fine: config.lostTicketFine,
         ...body,
+        ticket_number: resolvedTicketNumber,
+        site_name: resolvedSiteName,
+        vehicle_name: body.vehicleName ?? body.vehicle_name ?? 'Ditentukan di Keluar',
+        rate_text:
+          body.rateText ?? body.rate_text ?? 'KARCIS UJI PRINTER (QR 6 DIGIT)',
+        lost_ticket_fine:
+          body.lostTicketFine ?? body.lost_ticket_fine ?? config.lostTicketFine,
       };
+      if (resolvedFooterMessage !== undefined) {
+        ticketPayload.footerMessage = resolvedFooterMessage;
+      }
+      if (resolvedBarcodeMode !== undefined) {
+        ticketPayload.barcodeMode = resolvedBarcodeMode;
+      }
 
       try {
         const printResult = await printTicketFn(ticketPayload, config);
