@@ -10,6 +10,7 @@ import { errorResponse, jsonResponse, type ApiContext } from '../_lib/types';
 const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEVICE_PREFIX_REGEX = /^[1-9][1-9]$/;
+const TICKET_NUMBER_REGEX = /^[1-9][1-9]\d{4}$/;
 
 export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const auth = await requireRoles(context, ['ADMIN', 'PENGAWAS', 'PETUGAS']);
@@ -39,6 +40,39 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     return errorResponse('Kode prefix perangkat harus 2 angka (11-99, tanpa angka 0).', 400);
   }
   const devicePrefix = rawDevicePrefix ?? '11';
+
+  let suppliedTicketNumber: string | null = null;
+  if (body.ticket_number !== undefined && body.ticket_number !== null) {
+    if (typeof body.ticket_number !== 'string') {
+      return errorResponse(
+        'Nomor karcis harus berupa string 6 digit angka valid.',
+        400
+      );
+    }
+    const trimmedTicket = body.ticket_number.trim();
+    if (!TICKET_NUMBER_REGEX.test(trimmedTicket)) {
+      return errorResponse(
+        'Nomor karcis harus 6 digit angka valid (prefix 11-99 tanpa 0 + 4 digit urut).',
+        400
+      );
+    }
+    suppliedTicketNumber = trimmedTicket;
+  }
+
+  let entryTime = new Date().toISOString();
+  if (body.entry_time !== undefined && body.entry_time !== null) {
+    if (typeof body.entry_time !== 'string') {
+      return errorResponse('Format entry_time harus berupa string ISO 8601.', 400);
+    }
+    const trimmedEntryTime = body.entry_time.trim();
+    if (trimmedEntryTime.length > 0) {
+      const parsedEntryMs = Date.parse(trimmedEntryTime);
+      if (Number.isNaN(parsedEntryMs)) {
+        return errorResponse('Format entry_time ISO tidak valid.', 400);
+      }
+      entryTime = new Date(parsedEntryMs).toISOString();
+    }
+  }
 
   let plateNumber: string | null = null;
   let vehicleTypeId: number | null = null;
@@ -111,30 +145,34 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
     vehicle = foundVehicle;
   }
 
-  const now = new Date();
-  const entryTime = now.toISOString();
   const datePrefix = entryTime.slice(0, 10);
   const billingMonth = entryTime.slice(0, 7);
 
-  const seqRow = await context.env.DB.prepare(
-    `SELECT MAX(CAST(SUBSTR(ticket_number, 3) AS INTEGER)) AS max_seq
-     FROM parking_transactions
-     WHERE entry_time >= ? AND entry_time <= ?
-       AND length(ticket_number) = 6
-       AND ticket_number LIKE ?`
-  )
-    .bind(`${datePrefix}T00:00:00.000Z`, `${datePrefix}T23:59:59.999Z`, `${devicePrefix}%`)
-    .first<{ max_seq: number | null }>();
+  let ticketNumber: string;
+  if (suppliedTicketNumber !== null) {
+    ticketNumber = suppliedTicketNumber;
+  } else {
+    const seqRow = await context.env.DB.prepare(
+      `SELECT MAX(CAST(SUBSTR(ticket_number, 3) AS INTEGER)) AS max_seq
+       FROM parking_transactions
+       WHERE entry_time >= ? AND entry_time <= ?
+         AND length(ticket_number) = 6
+         AND ticket_number LIKE ?`
+    )
+      .bind(`${datePrefix}T00:00:00.000Z`, `${datePrefix}T23:59:59.999Z`, `${devicePrefix}%`)
+      .first<{ max_seq: number | null }>();
 
-  const nextSeq = Math.min(9999, (seqRow?.max_seq ?? 0) + 1);
-  const ticketNumber = `${devicePrefix}${String(nextSeq).padStart(4, '0')}`;
+    const nextSeq = Math.min(9999, (seqRow?.max_seq ?? 0) + 1);
+    ticketNumber = `${devicePrefix}${String(nextSeq).padStart(4, '0')}`;
+  }
+
   const txId =
     typeof body.id === 'string' && UUID_V4_REGEX.test(body.id) ? body.id : crypto.randomUUID();
 
   const resolvedRate = vehicle ? vehicle.flat_rate : 0;
 
-  await context.env.DB.prepare(
-    `INSERT INTO parking_transactions (
+  const insertResult = await context.env.DB.prepare(
+    `INSERT OR IGNORE INTO parking_transactions (
        id, ticket_number, plate_number, vehicle_type_id, entry_source,
        entry_time, entry_shift_id, status, amount, is_vip, billing_month, created_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PARKED', ?, 0, ?, ?)`
@@ -152,6 +190,44 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       entryTime
     )
     .run();
+
+  if ((insertResult.meta?.changes ?? 0) === 0) {
+    const existingTx = await context.env.DB.prepare(
+      `SELECT
+         pt.id,
+         pt.ticket_number,
+         pt.plate_number,
+         pt.vehicle_type_id,
+         vt.name AS vehicle_name,
+         COALESCE(vt.flat_rate, 0) AS flat_rate,
+         vt.shortcut_key,
+         pt.entry_source,
+         pt.entry_time,
+         pt.exit_time,
+         pt.entry_shift_id,
+         pt.exit_shift_id,
+         pt.status,
+         pt.payment_method,
+         pt.amount,
+         pt.is_vip,
+         pt.vip_reason,
+         pt.cancel_reason,
+         pt.cancelled_by,
+         pt.cancelled_at,
+         pt.reprint_count,
+         pt.billing_month,
+         pt.created_at
+       FROM parking_transactions pt
+       LEFT JOIN vehicle_types vt ON vt.id = pt.vehicle_type_id
+       WHERE pt.id = ? LIMIT 1`
+    )
+      .bind(txId)
+      .first<ParkingTransaction>();
+
+    if (existingTx) {
+      return jsonResponse({ transaction: existingTx }, 201);
+    }
+  }
 
   const transaction: ParkingTransaction = {
     id: txId,

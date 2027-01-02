@@ -16,7 +16,8 @@ function isActionType(val: string | null): val is ExceptionActionType {
     val === 'CANCELLED' ||
     val === 'VIP' ||
     val === 'LOST_TICKET' ||
-    val === 'DOWNGRADE'
+    val === 'DOWNGRADE' ||
+    val === 'GATE_OVERRIDE'
   );
 }
 
@@ -56,7 +57,7 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
   if (rawActionType !== 'ALL') {
     if (!isActionType(rawActionType)) {
       return errorResponse(
-        'action_type harus ALL, CANCELLED, VIP, LOST_TICKET, atau DOWNGRADE.',
+        'action_type harus ALL, CANCELLED, VIP, LOST_TICKET, DOWNGRADE, atau GATE_OVERRIDE.',
         400
       );
     }
@@ -133,7 +134,8 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
       COALESCE(SUM(CASE WHEN action_type = 'LOST_TICKET' THEN 1 ELSE 0 END), 0) AS lost_ticket_count,
       COALESCE(SUM(CASE WHEN action_type = 'LOST_TICKET' THEN normal_rate ELSE 0 END), 0) AS lost_ticket_amount,
       COALESCE(SUM(CASE WHEN action_type = 'DOWNGRADE' THEN 1 ELSE 0 END), 0) AS downgrade_count,
-      COALESCE(SUM(CASE WHEN action_type = 'DOWNGRADE' THEN normal_rate ELSE 0 END), 0) AS downgrade_amount
+      COALESCE(SUM(CASE WHEN action_type = 'DOWNGRADE' THEN normal_rate ELSE 0 END), 0) AS downgrade_amount,
+      COALESCE(SUM(CASE WHEN action_type = 'GATE_OVERRIDE' THEN 1 ELSE 0 END), 0) AS gate_override_count
     FROM exception_audit_logs
     WHERE ${summaryClauses.join(' AND ')}
   `;
@@ -156,6 +158,7 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
     lost_ticket_amount: 0,
     downgrade_count: 0,
     downgrade_amount: 0,
+    gate_override_count: 0,
   }) as ExceptionAuditSummary;
 
   return jsonResponse(
@@ -174,6 +177,7 @@ export const onRequestGet = async (context: ApiContext): Promise<Response> => {
         lost_ticket_amount: Number(summaryRow.lost_ticket_amount ?? 0),
         downgrade_count: Number(summaryRow.downgrade_count ?? 0),
         downgrade_amount: Number(summaryRow.downgrade_amount ?? 0),
+        gate_override_count: Number(summaryRow.gate_override_count ?? 0),
       },
     },
     200

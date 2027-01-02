@@ -13,6 +13,7 @@ import type {
   ExceptionAuditLogItem,
   ExceptionReviewStatus,
   ExportMonthResponse,
+  GateOverridePayload,
   LoginPayload,
   LostTicketPayload,
   LostTicketResponse,
@@ -281,6 +282,13 @@ export const api = {
       payload: ReviewExceptionPayload
     ): Promise<{ item: ExceptionAuditLogItem }> =>
       requestJson<{ item: ExceptionAuditLogItem }>(`/api/audit/exceptions/${id}/review`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    logGateOverride: (
+      payload: GateOverridePayload
+    ): Promise<{ audit_log: ExceptionAuditLogItem }> =>
+      requestJson<{ audit_log: ExceptionAuditLogItem }>('/api/audit/gate-override', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),

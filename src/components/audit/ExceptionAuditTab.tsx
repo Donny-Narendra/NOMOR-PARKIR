@@ -70,6 +70,11 @@ function getActionBadge(actionType: ExceptionActionType): {
         label: 'TURUN KATEGORI',
         className: 'bg-[#FFF7ED] text-[#C2410C] border-[#EA580C]/40',
       };
+    case 'GATE_OVERRIDE':
+      return {
+        label: 'PORTAL DARURAT',
+        className: 'bg-[#FEF2F2] text-[#B91C1C] border-[#DC2626]/40',
+      };
   }
 }
 
@@ -120,6 +125,7 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
     lost_ticket_amount: 0,
     downgrade_count: 0,
     downgrade_amount: 0,
+    gate_override_count: 0,
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -193,6 +199,7 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
   const lostTicketAmount = summary.lost_ticket_amount ?? 0;
   const downgradeCount = summary.downgrade_count ?? 0;
   const downgradeAmount = summary.downgrade_amount ?? 0;
+  const gateOverrideCount = summary.gate_override_count ?? 0;
 
   return (
     <div className="space-y-6">
@@ -249,8 +256,8 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
         </div>
       </div>
 
-      {(lostTicketCount > 0 || downgradeCount > 0) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {(lostTicketCount > 0 || downgradeCount > 0 || gateOverrideCount > 0) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {lostTicketCount > 0 && (
             <div className="bg-[#FFFBEB] border border-[#D97706]/30 rounded-lg px-4 py-3 flex items-center justify-between gap-3 min-w-0">
               <div className="min-w-0">
@@ -279,6 +286,22 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
               </div>
               <p className="font-mono-tabular text-sm sm:text-base font-extrabold text-[#C2410C] whitespace-nowrap">
                 {formatRupiah(downgradeAmount)}
+              </p>
+            </div>
+          )}
+
+          {gateOverrideCount > 0 && (
+            <div className="bg-[#FEF2F2] border border-[#DC2626]/30 rounded-lg px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#B91C1C] uppercase tracking-wider">
+                  Portal Darurat
+                </p>
+                <p className="font-mono-tabular text-xs text-[#991B1B] mt-0.5">
+                  {gateOverrideCount} Kejadian GATE_OVERRIDE
+                </p>
+              </div>
+              <p className="font-mono-tabular text-sm sm:text-base font-extrabold text-[#B91C1C] whitespace-nowrap">
+                {gateOverrideCount}x Buka
               </p>
             </div>
           )}
@@ -313,6 +336,7 @@ export const ExceptionAuditTab: React.FC<ExceptionAuditTabProps> = ({
               <option value="VIP">Gratis / VIP</option>
               <option value="LOST_TICKET">Karcis Hilang</option>
               <option value="DOWNGRADE">Turun Kategori</option>
+              <option value="GATE_OVERRIDE">Buka Portal Darurat</option>
             </select>
             <select
               value={reviewStatus}

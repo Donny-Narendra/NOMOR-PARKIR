@@ -279,6 +279,14 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
       } else {
         hasInvalidClaimDate = true;
       }
+    } else if (rawItem.operation === 'GATE_OVERRIDE') {
+      if (
+        typeof rawItem.payload.shift_id === 'number' &&
+        Number.isInteger(rawItem.payload.shift_id) &&
+        rawItem.payload.shift_id > 0
+      ) {
+        shiftIdSet.add(rawItem.payload.shift_id);
+      }
     }
   }
 
@@ -481,7 +489,13 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   };
 
   type WriteStatementMeta = {
-    operation: 'PARKING_ENTRY' | 'PARKING_EXIT' | 'OFFLINE_CLAIM' | 'CANCEL' | 'AUDIT_LOG';
+    operation:
+      | 'PARKING_ENTRY'
+      | 'PARKING_EXIT'
+      | 'OFFLINE_CLAIM'
+      | 'CANCEL'
+      | 'AUDIT_LOG'
+      | 'GATE_OVERRIDE';
     idempotencyKey: string;
     transactionId: string;
   };
@@ -500,6 +514,7 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
   const writeStatementMeta: WriteStatementMeta[] = [];
   const pendingEntries = new Map<string, PendingEntryMeta>();
   const pendingDispenserByTicketDate = new Map<string, { id: string; meta: PendingEntryMeta }>();
+  const pendingGateOverrideIds = new Set<string>();
   const isSupervisorOrAdmin =
     auth.user.role === 'PENGAWAS' || auth.user.role === 'ADMIN';
 
@@ -1222,6 +1237,117 @@ export const onRequestPost = async (context: ApiContext): Promise<Response> => {
         transactionId: payload.transaction_id,
       });
 
+      syncedKeys.push(rawItem.idempotencyKey);
+      continue;
+    }
+
+    if (rawItem.operation === 'GATE_OVERRIDE') {
+      const payload = rawItem.payload;
+      if (typeof payload.id !== 'string' || !UUID_V4_REGEX.test(payload.id)) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'UUID audit portal darurat tidak valid.',
+        });
+        continue;
+      }
+
+      if (pendingGateOverrideIds.has(payload.id)) {
+        syncedKeys.push(rawItem.idempotencyKey);
+        continue;
+      }
+
+      if (payload.gate_channel !== 'CH1' && payload.gate_channel !== 'CH2') {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Channel portal darurat harus CH1 atau CH2.',
+        });
+        continue;
+      }
+
+      const reasonCategory =
+        typeof payload.reason_category === 'string' ? payload.reason_category.trim() : '';
+      if (reasonCategory.length < 2 || reasonCategory.length > 80) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Kategori alasan portal darurat wajib diisi (2–80 karakter).',
+        });
+        continue;
+      }
+
+      const reasonNotes =
+        typeof payload.reason_notes === 'string' ? payload.reason_notes.trim() : '';
+      if (reasonNotes.length > 240) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Catatan alasan portal darurat maksimal 240 karakter.',
+        });
+        continue;
+      }
+      if (reasonCategory === 'Lainnya' && reasonNotes.length < 3) {
+        failed.push({
+          idempotencyKey: rawItem.idempotencyKey,
+          error: 'Catatan alasan "Lainnya" wajib diisi minimal 3 karakter.',
+        });
+        continue;
+      }
+
+      const parsedCreatedMs =
+        typeof payload.created_at === 'string' ? Date.parse(payload.created_at) : Number.NaN;
+      const createdAt = !Number.isNaN(parsedCreatedMs)
+        ? new Date(parsedCreatedMs).toISOString()
+        : new Date().toISOString();
+      const billingMonth = createdAt.slice(0, 7);
+
+      let resolvedShiftId: number | null = null;
+      if (typeof payload.shift_id === 'string') {
+        const mappedShiftId = clientShiftIdMap.get(payload.shift_id);
+        if (mappedShiftId !== undefined) {
+          resolvedShiftId = mappedShiftId;
+        }
+      } else if (
+        typeof payload.shift_id === 'number' &&
+        validShiftIds.has(payload.shift_id)
+      ) {
+        resolvedShiftId = payload.shift_id;
+      }
+      if (resolvedShiftId === null && openShiftRow && typeof openShiftRow.id === 'number') {
+        resolvedShiftId = openShiftRow.id;
+      }
+
+      const transactionId = `GATE-${payload.id}`;
+      const ticketNumber = payload.gate_channel === 'CH1' ? 'PORTAL-CH1' : 'PORTAL-CH2';
+      const vehicleTypeName =
+        payload.gate_channel === 'CH1' ? 'Portal Masuk (CH1)' : 'Portal Keluar (CH2)';
+
+      writeStatements.push(
+        context.env.DB.prepare(
+          `INSERT OR IGNORE INTO exception_audit_logs (
+             id, transaction_id, ticket_number, plate_number, vehicle_type_name,
+             normal_rate, action_type, reason_category, reason_notes, shift_id,
+             actor_user_id, actor_name, review_status, reviewed_by, reviewed_by_name,
+             reviewed_at, review_notes, billing_month, created_at
+           ) VALUES (?, ?, ?, 'MANUAL OVERRIDE', ?, 0, 'GATE_OVERRIDE', ?, ?, ?, ?, ?, 'PENDING_REVIEW', NULL, NULL, NULL, NULL, ?, ?)`
+        ).bind(
+          payload.id,
+          transactionId,
+          ticketNumber,
+          vehicleTypeName,
+          reasonCategory,
+          reasonNotes || null,
+          resolvedShiftId,
+          auth.user.id,
+          auth.user.full_name,
+          billingMonth,
+          createdAt
+        )
+      );
+      writeStatementMeta.push({
+        operation: 'GATE_OVERRIDE',
+        idempotencyKey: rawItem.idempotencyKey,
+        transactionId,
+      });
+
+      pendingGateOverrideIds.add(payload.id);
       syncedKeys.push(rawItem.idempotencyKey);
     }
   }
