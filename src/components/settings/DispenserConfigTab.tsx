@@ -1,29 +1,58 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
+  Cpu,
+  DoorOpen,
+  ExternalLink,
   Gamepad2,
   Keyboard,
   Maximize2,
   Monitor,
   Moon,
+  Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
   Ticket,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
+  Zap,
 } from 'lucide-react';
 import { api, ApiClientError } from '../../lib/api';
+import {
+  loadPrinterConfig,
+  PRINTER_CONFIG_CHANGED_EVENT,
+  savePrinterConfig,
+} from '../../lib/printer';
 import { getCachedActiveVehicles, refreshVehiclesCacheFromApi } from '../../lib/vehicleCache';
+import {
+  disconnectBridge,
+  ensureBridgeConnected,
+  fetchBridgeStatus,
+  getHardwareBridgeBaseUrl,
+  openEntryGate,
+  openExitGate,
+  shouldAutoConnectBridge,
+  subscribeBridgeStatus,
+  testBridgePrint,
+  type BridgeConnectionState,
+} from '../../services/hardwareBridgeClient';
 import type {
   DeviceOperationalMode,
   DispenserDeviceConfig,
   DispenserLaneMode,
+  HardwareBridgeStatus,
   UserRole,
   VehicleType,
 } from '../../types/domain';
+import { getOrCreateDevicePrefix } from '../../utils/devicePrefix';
 import {
+  clampAutoGateCooldownSeconds,
   clampCooldownSeconds,
   clampPaperRollCapacity,
   getPaperRollRemaining,
@@ -41,6 +70,7 @@ interface DispenserConfigTabProps {
   userRole: UserRole;
   onConfigSaved?: (config: DispenserDeviceConfig) => void;
   onOpenDispenserKiosk?: () => void;
+  onOpenPrinterTab?: () => void;
 }
 
 interface FeedbackBanner {
@@ -67,10 +97,26 @@ function isInteractiveFormTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+function formatBridgePrinterLabel(status: HardwareBridgeStatus | null): string {
+  const printer = status?.printer;
+  if (!printer) {
+    return 'Belum terdeteksi';
+  }
+  const modeLabel = printer.mode.toUpperCase();
+  const target =
+    printer.mode.toLowerCase() === 'usb'
+      ? printer.usbPrinterName || printer.target
+      : printer.target || printer.usbPrinterName;
+  return target ? `${modeLabel} — ${target}` : modeLabel;
+}
+
+type DiagnosticActionKey = 'ch1' | 'ch2' | 'print';
+
 export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
   userRole,
   onConfigSaved,
   onOpenDispenserKiosk,
+  onOpenPrinterTab,
 }) => {
   const isAdmin = userRole === 'ADMIN';
 
@@ -78,9 +124,20 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
   const [cooldownInput, setCooldownInput] = useState<string>(() =>
     String(loadDispenserConfig().cooldownSeconds)
   );
+  const [autoGateCooldownInput, setAutoGateCooldownInput] = useState<string>(() =>
+    String(loadDispenserConfig().autoGateCooldownSeconds)
+  );
   const [paperCapacityInput, setPaperCapacityInput] = useState<string>(() =>
     String(loadDispenserConfig().paperRollCapacity)
   );
+  const [activeBridgeUrl, setActiveBridgeUrl] = useState<string>(() =>
+    getHardwareBridgeBaseUrl()
+  );
+  const [bridgeWsState, setBridgeWsState] = useState<BridgeConnectionState>('disconnected');
+  const [bridgeStatus, setBridgeStatus] = useState<HardwareBridgeStatus | null>(null);
+  const [isRefreshingBridge, setIsRefreshingBridge] = useState<boolean>(false);
+  const [diagnosticBusy, setDiagnosticBusy] = useState<DiagnosticActionKey | null>(null);
+  const [diagnosticFeedback, setDiagnosticFeedback] = useState<FeedbackBanner | null>(null);
   const [vehicles, setVehicles] = useState<VehicleType[]>([]);
   const [isLoadingVehicles, setIsLoadingVehicles] = useState<boolean>(true);
   const [deviceFeedback, setDeviceFeedback] = useState<FeedbackBanner | null>(null);
@@ -172,6 +229,37 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
       active = false;
     };
   }, []);
+
+  // Pantau URL Bridge & status live WebSocket saat Mode 3 (AUTO_GATE_BRIDGE) dipilih
+  useEffect(() => {
+    const syncUrl = (): void => {
+      setActiveBridgeUrl(getHardwareBridgeBaseUrl());
+    };
+    syncUrl();
+    window.addEventListener(PRINTER_CONFIG_CHANGED_EVENT, syncUrl);
+    return () => {
+      window.removeEventListener(PRINTER_CONFIG_CHANGED_EVENT, syncUrl);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (config.deviceMode !== 'AUTO_GATE_BRIDGE') {
+      return;
+    }
+
+    const unsubscribe = subscribeBridgeStatus((nextState, nextStatus) => {
+      setBridgeWsState(nextState);
+      setBridgeStatus(nextStatus);
+    });
+    ensureBridgeConnected();
+
+    return () => {
+      unsubscribe();
+      if (!shouldAutoConnectBridge()) {
+        disconnectBridge();
+      }
+    };
+  }, [config.deviceMode]);
 
   const syncLampState = useCallback((): void => {
     const stillHeld = pressedKeysRef.current.size > 0 || anyGamepadButtonHeldRef.current;
@@ -331,6 +419,13 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
     return clampCooldownSeconds(Number.isFinite(numeric) ? numeric : config.cooldownSeconds);
   }, [cooldownInput, config.cooldownSeconds]);
 
+  const parsedAutoGateCooldown = useMemo(() => {
+    const numeric = Number.parseInt(autoGateCooldownInput, 10);
+    return clampAutoGateCooldownSeconds(
+      Number.isFinite(numeric) ? numeric : config.autoGateCooldownSeconds
+    );
+  }, [autoGateCooldownInput, config.autoGateCooldownSeconds]);
+
   const parsedPaperCapacity = useMemo(() => {
     const numeric = Number.parseInt(paperCapacityInput, 10);
     return clampPaperRollCapacity(Number.isFinite(numeric) ? numeric : config.paperRollCapacity);
@@ -370,6 +465,8 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
   const buildValidatedDeviceConfig = (): DispenserDeviceConfig | null => {
     const rawCooldown = Number.parseInt(cooldownInput.trim(), 10);
     const nextCooldown = clampCooldownSeconds(rawCooldown);
+    const rawAutoGateCooldown = Number.parseInt(autoGateCooldownInput.trim(), 10);
+    const nextAutoGateCooldown = clampAutoGateCooldownSeconds(rawAutoGateCooldown);
     const rawCapacity = Number.parseInt(paperCapacityInput.trim(), 10);
     const nextCapacity = clampPaperRollCapacity(rawCapacity);
 
@@ -389,10 +486,27 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
     const saved = saveDispenserConfig({
       ...config,
       cooldownSeconds: nextCooldown,
+      autoGateCooldownSeconds: nextAutoGateCooldown,
       paperRollCapacity: nextCapacity,
     });
+
+    if (saved.deviceMode === 'AUTO_GATE_BRIDGE') {
+      if (saved.autoUseBridgePrinter) {
+        const currentPrinter = loadPrinterConfig();
+        if (currentPrinter.mode !== 'HARDWARE_BRIDGE') {
+          savePrinterConfig({
+            ...currentPrinter,
+            mode: 'HARDWARE_BRIDGE',
+          });
+        }
+      }
+      ensureBridgeConnected();
+      setActiveBridgeUrl(getHardwareBridgeBaseUrl());
+    }
+
     setConfig(saved);
     setCooldownInput(String(saved.cooldownSeconds));
+    setAutoGateCooldownInput(String(saved.autoGateCooldownSeconds));
     setPaperCapacityInput(String(saved.paperRollCapacity));
     onConfigSaved?.(saved);
     return saved;
@@ -407,10 +521,61 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
     setDeviceFeedback({
       ok: true,
       text:
-        saved.deviceMode === 'DISPENSER'
-          ? 'Konfigurasi Mode Dispenser berhasil disimpan di perangkat ini.'
-          : 'Perangkat diatur ke Mode Petugas (Pos Manual) dan disimpan secara lokal.',
+        saved.deviceMode === 'AUTO_GATE_BRIDGE'
+          ? saved.autoUseBridgePrinter
+            ? 'Mode Gerbang Otomatis Terpadu (1 PC Loket) disimpan & printer lokal disinkronkan ke Local Hardware Bridge.'
+            : 'Mode Gerbang Otomatis Terpadu (1 PC Loket) berhasil disimpan di perangkat ini.'
+          : saved.deviceMode === 'DISPENSER'
+            ? 'Konfigurasi Mode Dispenser berhasil disimpan di perangkat ini.'
+            : 'Perangkat diatur ke Mode Petugas (Pos Manual) dan disimpan secara lokal.',
     });
+  };
+
+  const handleRefreshBridgeStatus = async (): Promise<void> => {
+    setIsRefreshingBridge(true);
+    setDiagnosticFeedback(null);
+    try {
+      const fresh = await fetchBridgeStatus();
+      if (fresh) {
+        setBridgeStatus(fresh);
+        setDiagnosticFeedback({
+          ok: true,
+          text: `Status Bridge diperbarui (${formatBridgePrinterLabel(fresh)}).`,
+        });
+      } else {
+        setDiagnosticFeedback({
+          ok: false,
+          text: 'Local Hardware Bridge belum merespons. Pastikan layanan Bridge aktif.',
+        });
+      }
+    } finally {
+      setIsRefreshingBridge(false);
+    }
+  };
+
+  const handleDiagnosticAction = async (action: DiagnosticActionKey): Promise<void> => {
+    setDiagnosticBusy(action);
+    setDiagnosticFeedback(null);
+    try {
+      if (action === 'ch1') {
+        const res = await openEntryGate();
+        setDiagnosticFeedback({ ok: res.ok, text: res.message });
+      } else if (action === 'ch2') {
+        const res = await openExitGate();
+        setDiagnosticFeedback({ ok: res.ok, text: res.message });
+      } else {
+        const printerCfg = loadPrinterConfig();
+        const res = await testBridgePrint({
+          siteName: printerCfg.venueName,
+          footerMessage: printerCfg.footerMessage,
+          barcodeMode: printerCfg.barcodeMode ?? 'qr',
+          ticketNumber: `${getOrCreateDevicePrefix()}9999`,
+        });
+        setDiagnosticFeedback({ ok: res.ok, text: res.message });
+      }
+    } finally {
+      setDiagnosticBusy(null);
+    }
   };
 
   const handleLaunchDispenserKiosk = (): void => {
@@ -538,7 +703,7 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
             <span className="block text-sm font-semibold text-[#0F172A]">
               Mode Operasional Perangkat Ini
             </span>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
               <label
                 className={`min-h-[56px] p-4 rounded-lg border flex items-start gap-3 cursor-pointer transition-colors ${
                   config.deviceMode === 'STAFF'
@@ -590,7 +755,376 @@ export const DispenserConfigTab: React.FC<DispenserConfigTabProps> = ({
                   </p>
                 </div>
               </label>
+
+              <label
+                className={`min-h-[56px] p-4 rounded-lg border flex items-start gap-3 cursor-pointer transition-colors ${
+                  config.deviceMode === 'AUTO_GATE_BRIDGE'
+                    ? 'border-2 border-[#2563EB] bg-[#EFF6FF]'
+                    : 'border-[#E2E8F0] bg-[#FFFFFF] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="device-operational-mode"
+                  value="AUTO_GATE_BRIDGE"
+                  checked={config.deviceMode === 'AUTO_GATE_BRIDGE'}
+                  onChange={() => updateDeviceMode('AUTO_GATE_BRIDGE')}
+                  className="mt-1 text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#0F172A] flex items-start gap-1.5">
+                    <Zap className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                    <span>Mode Gerbang Otomatis Terpadu (1 PC Loket — Hardware Bridge)</span>
+                  </div>
+                  <p className="text-xs text-[#475569] mt-1 leading-relaxed">
+                    Pintu masuk berjalan otomatis di latar belakang saat tombol arcade ditekan
+                    (cetak karcis + buka Portal Masuk CH1), sementara layar utama tetap fokus untuk
+                    kasir pintu keluar &amp; buka Portal Keluar CH2.
+                  </p>
+                </div>
+              </label>
             </div>
+
+            {config.deviceMode === 'AUTO_GATE_BRIDGE' && (
+              <div className="space-y-5 pt-4 border-t border-[#E2E8F0]">
+                {/* Sinkronisasi URL Hardware Bridge */}
+                <div className="p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF]/60 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#1E3A8A]">
+                        URL Hardware Bridge Aktif
+                      </p>
+                      <p className="font-mono-tabular text-sm font-bold text-[#0F172A] mt-0.5 break-all">
+                        {activeBridgeUrl}
+                      </p>
+                    </div>
+                    {onOpenPrinterTab && (
+                      <button
+                        type="button"
+                        onClick={onOpenPrinterTab}
+                        className="min-h-[44px] px-4 rounded-lg border border-[#2563EB]/40 bg-[#FFFFFF] hover:bg-[#EFF6FF] text-xs font-bold text-[#1D4ED8] inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+                      >
+                        <ExternalLink className="w-4 h-4 shrink-0" />
+                        <span>Atur URL &amp; Format Barcode di Tab Printer</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <label className="min-h-[44px] px-3 py-2 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.autoUseBridgePrinter}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          autoUseBridgePrinter: e.target.checked,
+                        }))
+                      }
+                      className="rounded text-[#2563EB] focus:ring-[#2563EB]"
+                    />
+                    <span className="text-xs sm:text-sm font-semibold text-[#0F172A]">
+                      Otomatis gunakan printer Local Hardware Bridge saat mode ini aktif
+                    </span>
+                  </label>
+                </div>
+
+                {/* 3 Toggle Mode 3 */}
+                <div className="grid grid-cols-1 gap-3">
+                  <div className="p-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0 flex items-start gap-2.5">
+                      <Printer className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#0F172A]">
+                          Otomatis Cetak Karcis &amp; Buka Portal Masuk (CH1) saat Tombol Arcade Ditekan
+                        </p>
+                        <p className="text-xs text-[#475569] mt-0.5">
+                          Saat tombol fisik ditekan, karcis masuk dicetak via Bridge lalu relay CH1
+                          terbuka otomatis (fail-safe: portal tetap tertutup bila gagal cetak).
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={config.autoPrintAndOpenEntry}
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          autoPrintAndOpenEntry: !prev.autoPrintAndOpenEntry,
+                        }))
+                      }
+                      className={`min-h-[44px] min-w-[92px] px-3.5 rounded-lg border text-xs font-bold shrink-0 transition-colors ${
+                        config.autoPrintAndOpenEntry
+                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#475569]'
+                      }`}
+                    >
+                      {config.autoPrintAndOpenEntry ? 'Aktif' : 'Nonaktif'}
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0 flex items-start gap-2.5">
+                      <DoorOpen className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#0F172A]">
+                          Otomatis Buka Portal Keluar (CH2) saat Pembayaran Diselesaikan
+                        </p>
+                        <p className="text-xs text-[#475569] mt-0.5">
+                          Setelah kasir menyelesaikan pembayaran (Tunai / QRIS / VIP), relay CH2
+                          langsung dipicu untuk membuka portal keluar.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={config.autoOpenExitGate}
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          autoOpenExitGate: !prev.autoOpenExitGate,
+                        }))
+                      }
+                      className={`min-h-[44px] min-w-[92px] px-3.5 rounded-lg border text-xs font-bold shrink-0 transition-colors ${
+                        config.autoOpenExitGate
+                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#475569]'
+                      }`}
+                    >
+                      {config.autoOpenExitGate ? 'Aktif' : 'Nonaktif'}
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0 flex items-start gap-2.5">
+                      <Bell className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#0F172A]">
+                          Notifikasi Suara &amp; Toast saat Kendaraan Masuk di Latar Belakang
+                        </p>
+                        <p className="text-xs text-[#475569] mt-0.5">
+                          Putar bunyi konfirmasi singkat dan tampilkan toast nomor karcis di sudut
+                          layar saat ada kendaraan masuk otomatis.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={config.backgroundEntryNotify}
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          backgroundEntryNotify: !prev.backgroundEntryNotify,
+                        }))
+                      }
+                      className={`min-h-[44px] min-w-[92px] px-3.5 rounded-lg border text-xs font-bold shrink-0 transition-colors ${
+                        config.backgroundEntryNotify
+                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#475569]'
+                      }`}
+                    >
+                      {config.backgroundEntryNotify ? 'Aktif' : 'Nonaktif'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Input Jeda Anti-Spam (Cooldown) Pemicu Tombol Masuk */}
+                <div className="p-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] space-y-2 max-w-lg">
+                  <label
+                    htmlFor="auto-gate-cooldown-input"
+                    className="block text-sm font-semibold text-[#0F172A]"
+                  >
+                    Jeda Anti-Spam (Cooldown) Pemicu Tombol Masuk
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="auto-gate-cooldown-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={2}
+                      value={autoGateCooldownInput}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                        setAutoGateCooldownInput(digits);
+                      }}
+                      onBlur={() => {
+                        const clamped = clampAutoGateCooldownSeconds(
+                          Number.parseInt(autoGateCooldownInput, 10)
+                        );
+                        setAutoGateCooldownInput(String(clamped));
+                        setConfig((prev) => ({ ...prev, autoGateCooldownSeconds: clamped }));
+                      }}
+                      className="w-24 min-h-[44px] px-3 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] font-mono-tabular text-base font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                    />
+                    <span className="text-xs font-medium text-[#475569]">
+                      detik (1–15 dtk, default 3 dtk, aktif:{' '}
+                      <strong className="font-mono-tabular text-[#0F172A]">
+                        {parsedAutoGateCooldown}s
+                      </strong>
+                      )
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#475569]">
+                    Mencegah karcis tercetak ganda dan portal CH1 terbuka berulang saat tombol
+                    arcade ditekan berkali-kali.
+                  </p>
+                </div>
+
+                {/* Panel Diagnostik Cepat Hardware Bridge */}
+                <div className="p-4 sm:p-5 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0F172A]">
+                        Panel Diagnostik Cepat Hardware Bridge
+                      </h3>
+                      <p className="text-xs text-[#475569] mt-0.5">
+                        Pantau koneksi live &amp; uji relay Portal Masuk (CH1), Portal Keluar
+                        (CH2), dan printer thermal langsung dari perangkat ini.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshBridgeStatus()}
+                      disabled={isRefreshingBridge}
+                      className="min-h-[40px] px-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-[#EFF6FF] text-xs font-semibold text-[#0F172A] inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 text-[#2563EB] ${
+                          isRefreshingBridge ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>{isRefreshingBridge ? 'Memuat...' : 'Refresh Status'}</span>
+                    </button>
+                  </div>
+
+                  {/* Ringkasan Live Bridge */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-w-0">
+                      <p className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                        {bridgeWsState === 'connected' ? (
+                          <Wifi className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                        ) : (
+                          <WifiOff
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              bridgeWsState === 'connecting' ? 'text-[#D97706]' : 'text-[#DC2626]'
+                            }`}
+                          />
+                        )}
+                        <span>WebSocket Bridge</span>
+                      </p>
+                      <p
+                        className={`text-xs font-bold mt-1 ${
+                          bridgeWsState === 'connected'
+                            ? 'text-[#15803D]'
+                            : bridgeWsState === 'connecting'
+                              ? 'text-[#B45309]'
+                              : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {bridgeWsState === 'connected'
+                          ? 'Terhubung'
+                          : bridgeWsState === 'connecting'
+                            ? 'Menghubungkan...'
+                            : 'Terputus'}
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-w-0">
+                      <p className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                        <Cpu
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            bridgeStatus?.arduino?.connected ? 'text-[#16A34A]' : 'text-[#D97706]'
+                          }`}
+                        />
+                        <span>Arduino COM Port</span>
+                      </p>
+                      <p
+                        className={`text-xs font-bold mt-1 truncate ${
+                          bridgeStatus?.arduino?.connected ? 'text-[#15803D]' : 'text-[#B45309]'
+                        }`}
+                      >
+                        {bridgeStatus?.arduino?.activePort
+                          ? `Terhubung (${bridgeStatus.arduino.activePort})`
+                          : bridgeStatus?.arduino?.connected
+                            ? 'Terhubung'
+                            : 'Terputus'}
+                      </p>
+                    </div>
+
+                    <div className="p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-w-0">
+                      <p className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
+                        <Printer className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                        <span>Printer Aktif</span>
+                      </p>
+                      <p className="text-xs font-bold text-[#0F172A] mt-1 break-words">
+                        {formatBridgePrinterLabel(bridgeStatus)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {diagnosticFeedback && (
+                    <div
+                      role="status"
+                      className={`p-3 rounded-lg border text-xs font-semibold flex items-start gap-2 ${
+                        diagnosticFeedback.ok
+                          ? 'border-[#16A34A]/40 bg-[#DCFCE7] text-[#14532D]'
+                          : 'border-[#DC2626]/40 bg-[#FEF2F2] text-[#991B1B]'
+                      }`}
+                    >
+                      {diagnosticFeedback.ok ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span className="break-words min-w-0">{diagnosticFeedback.text}</span>
+                    </div>
+                  )}
+
+                  {/* 3 Tombol Uji Langsung */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleDiagnosticAction('ch1')}
+                      disabled={diagnosticBusy !== null}
+                      className="min-h-[44px] px-4 rounded-lg border border-[#2563EB]/40 bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                    >
+                      <DoorOpen className="w-4 h-4 shrink-0" />
+                      <span>
+                        {diagnosticBusy === 'ch1' ? 'Membuka CH1...' : 'Tes Buka Portal Masuk (CH1)'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDiagnosticAction('ch2')}
+                      disabled={diagnosticBusy !== null}
+                      className="min-h-[44px] px-4 rounded-lg border border-[#16A34A]/40 bg-[#F0FDF4] hover:bg-[#DCFCE7] text-[#15803D] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                    >
+                      <DoorOpen className="w-4 h-4 shrink-0" />
+                      <span>
+                        {diagnosticBusy === 'ch2'
+                          ? 'Membuka CH2...'
+                          : 'Tes Buka Portal Keluar (CH2)'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDiagnosticAction('print')}
+                      disabled={diagnosticBusy !== null}
+                      className="min-h-[44px] px-4 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                    >
+                      <Printer className="w-4 h-4 shrink-0" />
+                      <span>
+                        {diagnosticBusy === 'print' ? 'Mencetak...' : 'Tes Cetak Karcis'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {config.deviceMode === 'DISPENSER' && (
               <div className="p-4 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
